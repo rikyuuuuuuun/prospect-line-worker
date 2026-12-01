@@ -26,6 +26,14 @@ intake sheet. GAS does not use `replyToken`, so queue latency does not affect an
 
 ## Configuration
 
+GRAND FES single-confirmation messages from verified venue chats are committed in batches of up to ten.
+GAS assigns the reception number and parking under the same lock used by Google Forms. The consumer
+acknowledges the envelope after the ledger commit and a durable handoff to `prospect-grand-fes-receipts`.
+Its independent consumer reads the confirmed rows, pushes from each venue with the saved LINE retry key,
+and marks only accepted pushes. Both consumers use the existing dead-letter queue. To investigate
+a pending registration, check the matching production or staff ledger first, then the receipt status.
+The staff participant view reads only `GRAND FES 2027 LINE実機テスト`.
+
 | Item | Value |
 |---|---|
 | Producer binding | `LINE_WEBHOOK_QUEUE` → `prospect-line-webhook-events` |

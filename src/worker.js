@@ -1,5 +1,6 @@
 import core, { ReservationOutbox, deliverTrialConfig_, consumeLineWebhookBatch_ } from './index.js';
 import { AssistantInbox, assistantRequest } from './assistant.js';
+import { GRAND_FES_RECEIPT_QUEUE } from './grand-fes-queue.js';
 import legacyAvailability from './legacy-availability.js';
 import { AvailabilitySnapshot } from './availability-snapshot.js';
 import { configDigest, verifyConfigPush, normalizeTrialConfig, currentTrialWindow, TRIAL_CONFIG_MAX_BYTES } from './trial-config.js';
@@ -133,7 +134,7 @@ export default {
     return core.fetch(request,env,ctx);
   },
   async queue(batch,env,ctx) {
-    if (batch.queue===LINE_WEBHOOK_QUEUE_NAME) return consumeLineWebhookBatch_(batch,env,ctx);
+    if (batch.queue===LINE_WEBHOOK_QUEUE_NAME || batch.queue===GRAND_FES_RECEIPT_QUEUE) return consumeLineWebhookBatch_(batch,env,ctx);
     console.error(JSON.stringify({event:'unknown_queue',queue:batch.queue}));
     batch.retryAll();
   },

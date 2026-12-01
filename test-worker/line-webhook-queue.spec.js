@@ -98,3 +98,47 @@ it('drops malformed queue messages instead of retrying them forever', async () =
   expect(result.explicitAcks).toEqual(['bad', 'route']);
   expect(network).not.toHaveBeenCalled();
 });
+
+it('hands ten signed venue confirmations to one ledger commit before any receipt push; lost handoff retries', async () => {
+  const send = vi.spyOn(env.LINE_WEBHOOK_QUEUE, 'send').mockResolvedValue(undefined);
+  const receipts = vi.spyOn(env.GRAND_FES_RECEIPTS, 'sendBatch').mockResolvedValue(undefined);
+  const items=[];
+  for (let i=1;i<=10;i++) {
+    const event={...chat,timestamp:Date.now(),source:{type:'user',userId:'U'+i.toString(16).padStart(32,'0')},
+      message:{type:'text',text:'【スタッフテスト】GRAND FES 2027 申込を送信します\n照合番号 '+i.toString(16).padStart(32,'0')}};
+    const {request}=await signedRequest([event]);
+    expect((await exports.default.fetch(request)).status).toBe(200);
+    items.push(message('confirm-'+i, send.mock.lastCall[0]));
+  }
+  network.mockImplementation(async (_,req)=>{
+    const {source,entries}=JSON.parse(req.body);
+    expect(source).toBe('grand_fes_confirm_batch');expect(entries.length).toBe(10);
+    expect(entries.every(e=>e.route===route && e.test===true)).toBe(true);
+    return Response.json({ok:true,receipts:entries.map((_,i)=>({route,id:'TEST-GF27-'+String(i+1).padStart(3,'0')}))});
+  });
+  receipts.mockRejectedValueOnce(new Error('durable enqueue unavailable'));
+  expect((await consume(items)).retryMessages.length).toBe(10);
+  expect((await consume(items)).explicitAcks.length).toBe(10);
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(receipts.mock.lastCall[0][0].body).toEqual({id:'TEST-GF27-001',route});
+});
+
+it('delivers committed receipts via their venue, retrying only unsuccessful pushes', async () => {
+  const ids=['GF27-001','GF27-002','GF27-003'];
+  const to='U'+'a'.repeat(32), retryKey=crypto.randomUUID(); let pushes=0;
+  network.mockImplementation(async (url,req)=>{
+    if (String(url).includes('/oauth2/v3/token')) return Response.json({access_token:'synthetic'});
+    if (String(url).includes('/message/push')) return new Response('{}',{status:++pushes===1?200:503});
+    const {source,entries}=JSON.parse(req.body);
+    if (source==='grand_fes_receipts_read') return Response.json({ok:true,receipts:entries.map(({id})=>({
+      id,route,channelId:'2011408359',sent:id===ids[2],to,retryKey,text:'【GRAND FES 2027　申込控え】\n'+id}))});
+    expect(source).toBe('grand_fes_receipts_mark');expect(entries).toHaveLength(1);
+    return Response.json({ok:true,receipts:entries});
+  });
+  const batch=createMessageBatch('prospect-grand-fes-receipts',ids.map(id=>message(id,{id,route})));
+  const ctx=createExecutionContext();
+  await worker.queue(batch,env,ctx);
+  const result=await getQueueResult(batch,ctx);
+  expect(pushes).toBe(2);expect(result.explicitAcks).toHaveLength(2);expect(result.explicitAcks).toContain(ids[2]);
+  expect(result.retryMessages).toHaveLength(1);
+});
