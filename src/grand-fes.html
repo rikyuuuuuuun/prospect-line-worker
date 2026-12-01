@@ -113,11 +113,11 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
 </form>
 <section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
-<p class="help">受付後、このリンクを開いた公式LINEの個別トークで控えを受け取れます。</p>
+<p class="help">「この内容で申し込む」を押すと、会場の公式LINEに申込確認メッセージを送ります。受付が完了すると、同じトークに控えが届きます。</p>
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="saved" hidden><h2>お申し込みを受け付けました</h2>
 <div class="slip"><pre id="receipt"></pre><div id="personalParking"><p class="help">駐車場</p><strong id="personalResult"></strong><p id="parkingNote" class="help" hidden></p></div></div>
-<p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>このトークで控えを受け取る</button>
+<p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>控えをもう一度リクエストする</button>
 <p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
 </div></main>
 <script>
@@ -169,6 +169,8 @@ function showCountdown(opensAt, now) {
 }
 function friendly(error) {
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
+    fes_chat:'会場の公式LINEの個別トークに届いたリンクから開き、LINEのメッセージ送信を許可してください。',
+    fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、同じリンクから受付状況を確認し、もう一度お申し込みください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
@@ -368,6 +370,7 @@ async function load() {
       status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
       return;
     }
+    if (!await canSendToChat()) throw new Error('fes_chat');
     if (!el('children').childElementCount) addChild();
     renderParking(settings);
     el('entry').hidden = false; el('review').hidden = true; status('');
@@ -387,12 +390,29 @@ el('entry').onsubmit = event => {
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
 };
 el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
+async function canSendToChat() {
+  return liff.isInClient() && liff.getContext()?.type === 'utou' &&
+    (await liff.permission.query('chat_message.write')).state === 'granted';
+}
+async function submitInChat() {
+  if (!await canSendToChat()) throw new Error('fes_chat');
+  const draft = await api('submit', pending);
+  if (draft.receipt) return draft;
+  if (!/^[a-f0-9]{32}$/.test(draft.confirmationCode || '')) throw new Error('fes_unavailable');
+  await liff.sendMessages([{type:'text', text:'GRAND FES 2027 申込を送信します\n照合番号 '+draft.confirmationCode}]);
+  status('受付状況を確認しています。受付が完了すると、公式LINEのトークにも控えが届きます。');
+  for (const delay of [2000, 3000, 5000, 8000, 12000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    try { return await api('receipt'); }
+    catch (error) { if (!['fes_no_receipt','fes_unavailable','fes_busy'].includes(error.message)) throw error; }
+  }
+  throw new Error('fes_check_chat');
+}
 el('confirm').onclick = async () => {
   el('confirm').disabled = el('edit').disabled = true; el('confirm').textContent='受付中…';
   try {
-    const data = await api('submit',pending);
+    const data = await submitInChat();
     showReceipt(data);
-    if (!data.existing && data.delivery === 'pending') await requestChatReceipt();
   }
   catch(error) { status(friendly(error),true); el('reload').hidden=false; }
   finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }

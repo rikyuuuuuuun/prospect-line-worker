@@ -757,6 +757,9 @@ async function handleGrandFes_(request, env, action) {
         school: order.school, children: order.children, extra: order.extra, parking: order.parking,
       } : undefined,
     }), 1);
+    if (action === 'submit' && result?.ok === true && /^[a-f0-9]{32}$/.test(result.confirmationCode || '')) {
+      return json_({ok: true, confirmationCode: result.confirmationCode}, 200);
+    }
     if (result?.ok === true && (action === 'form' ? result.window?.state : result.receipt?.id)) {
       return json_(result, 200);
     }
