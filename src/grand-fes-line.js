@@ -6,13 +6,15 @@ export async function handleVenueLine(action, body, env, routes, forward) {
   if (!secret || !/^\d{9,12}$/.test(channel)) return {ok:false, state:'missing'};
   let receipt;
   if (action === 'send') {
-    if (!/^GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(body.id || '')) return {ok:false};
+    const rehearsal = /^TEST-GF27-\d{3}$/.test(body.id || '');
+    if (!rehearsal && !/^GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(body.id || '')) return {ok:false};
     // Recipient, text and retry key must come from a confirmed row for this venue.
     receipt = await forward(env, routeKey, JSON.stringify({source:'grand_fes_delivery_details',id:body.id}),1);
     if (!receipt?.ok || receipt.id !== body.id) return {ok:false};
     if (receipt.sent) return {ok:true};
     if (!/^U[\da-f]{32}$/i.test(receipt.to) || typeof receipt.text !== 'string' ||
-        !receipt.text.startsWith('【GRAND FES 2027　申込控え】\n') || !/^[a-f\d-]{36}$/i.test(receipt.retryKey)) return {ok:false};
+        !receipt.text.startsWith(rehearsal ? '【GRAND FES 2027　実機テスト控え】\n' : '【GRAND FES 2027　申込控え】\n') ||
+        !/^[a-f\d-]{36}$/i.test(receipt.retryKey)) return {ok:false};
   }
   const auth = await fetch('https://api.line.me/oauth2/v3/token', {
     method:'POST', headers:{'content-type':'application/x-www-form-urlencoded'},

@@ -759,10 +759,19 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
 async function handleGrandFes_(request, env, action) {
   try {
     const body = await readJsonBody_(request);
+    const rehearsal = Object.hasOwn(body, 'rehearsalInvite');
+    if (rehearsal) {
+      const invite = body.rehearsalInvite;
+      if (typeof invite !== 'string' || !/^[a-f0-9]{48}$/.test(invite)) return json_({ok:false,message:'fes_invite'},403);
+      const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
+      const digest = Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,'0')).join('');
+      if (!constantTimeEqual_(digest, env.GRAND_FES_REHEARSAL_INVITE_HASH || '')) return json_({ok:false,message:'fes_invite'},403);
+    }
     const identity = await verifyLineIdToken_(body.idToken, env);
     const order = body.order || {};
     const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
+      ...(rehearsal ? {staffRehearsal:true} : {}),
       order: action === 'submit' ? {
         school: order.school, children: order.children, extra: order.extra, parking: order.parking,
       } : undefined,
