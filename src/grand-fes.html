@@ -22,6 +22,19 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .gallery figcaption{font-size:14px;margin-top:4px}.gallery{margin:12px 0}.secondary{margin-top:12px}
 .choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
 .help{font-size:15px}.money{font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
+.park-state{--park-ink:#514f48;--park-bg:#f1f0eb;--park-edge:#cecbc1}
+.park-state[data-tone=open]{--park-ink:#14583f;--park-bg:#edf7f0;--park-edge:#9fc7ac}
+.park-state[data-tone=full]{--park-ink:#8b3025;--park-bg:#fff1eb;--park-edge:#dcb2a5}
+.park-state[data-tone=waiting]{--park-ink:#76490a;--park-bg:#fcf4df;--park-edge:#d5bd85}
+.park-jump{margin-top:16px;display:inline-flex;gap:8px;align-items:center;padding:4px 12px;min-height:44px;box-sizing:border-box;color:var(--park-ink);background:var(--park-bg);border:1px solid var(--park-edge);border-radius:6px;font-weight:600;text-decoration:none}
+.park-jump::after{content:'↓';margin-left:4px}
+.park-panel{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px 14px;align-items:center;padding:16px;background:var(--park-bg);color:var(--park-ink);border:1px solid var(--park-edge);border-radius:8px}
+.park-sign{display:grid;place-items:center;align-self:start;width:52px;height:52px;border-radius:6px;background:var(--park-ink);color:white;font-size:30px;font-weight:700;line-height:1}
+.park-title{display:block;font-size:clamp(20px,5.4vw,24px);line-height:1.32;font-weight:700}
+.park-detail{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}
+.park-actions{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:8px 0}
+.park-actions .help{flex:1}.park-actions button{flex:none;font-size:15px}
+#parkingSection{scroll-margin-top:16px}#personalParking{margin-bottom:12px}
 .total output{font-size:25px;font-weight:700}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
 #waiting time{display:block;font-size:20px;margin-bottom:16px}
 #remaining{display:block;font-variant-numeric:tabular-nums;font-size:clamp(18px,5.4vw,25px);font-weight:650}
@@ -41,6 +54,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <p class="help">時間になると、自動で申込画面に切り替わります。</p></section>
 <button id="reload" type="button" class="secondary" hidden>申込状況を確認する</button>
 <form id="entry" hidden>
+<a class="park-state park-jump" id="parkingJump" href="#parkingSection"></a>
 <section><h2>参加するお子さま</h2>
 <p class="help">兄弟・姉妹は一緒にお申し込みください。参加券は一人ずつ選べます。</p>
 <div class="pair gallery">
@@ -50,7 +64,13 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <fieldset><legend>追加のタオル</legend><p class="help" id="extraHelp"></p>
 <div class="pair"><label class="field"><span>A アリーナ（枚）</span><input id="arena" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label>
 <label class="field"><span>B フェスティバル（枚）</span><input id="festival" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label></div></fieldset>
-<fieldset><legend>会場の駐車場</legend><p class="help" id="parkingHelp"></p>
+<fieldset id="parkingSection"><legend>会場の駐車場</legend>
+<div id="parkingBoard" class="park-state park-panel" role="status" aria-live="polite">
+<span id="parkingSign" class="park-sign" aria-hidden="true"></span>
+<div><strong class="park-title" id="parkingTitle"></strong><span class="park-detail" id="parkingDetail"></span></div>
+</div>
+<div class="park-actions"><p class="help" id="parkingHelp"></p><button type="button" id="parkingUpdate">空きを更新</button></div>
+<p class="help error" id="parkingError" role="status" hidden></p>
 <label class="choice"><input id="parking" type="checkbox"><span id="parkingLabel">駐車場を希望する（1家庭1台）</span></label>
 <label class="field" id="phoneField" hidden><span>ご家庭の代表電話番号</span><input id="phone" type="tel" autocomplete="tel" maxlength="20" aria-describedby="phoneHint"><small id="phoneHint" class="help">同じご家庭で駐車場を二重に確保しないために使います。</small></label></fieldset>
 <section class="slip money"><h2>ご家族の合計</h2><p id="quantity"></p>
@@ -60,7 +80,10 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
 <p class="help">受付後、このリンクを開いた公式LINEの個別トークで控えを受け取れます。</p>
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
-<section id="saved" hidden><h2>お申し込みを受け付けました</h2><div class="slip"><pre id="receipt"></pre></div>
+<section id="saved" hidden><h2>お申し込みを受け付けました</h2>
+<div id="personalParking" class="park-state park-panel"><span class="park-sign" id="personalSign" aria-hidden="true"></span>
+<div><span>ご家庭の駐車場</span><strong class="park-title" id="personalResult"></strong></div></div>
+<div class="slip"><pre id="receipt"></pre></div>
 <p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>このトークで控えを受け取る</button>
 <p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
 </main>
@@ -190,6 +213,42 @@ function refresh() {
   el('quantity').textContent = 'タオル　参加券に付く分 ' + t.withTowel + '枚 ＋ 追加 ' + t.extra + '枚';
   el('total').textContent = yen(t.total);
 }
+function renderParking(data) {
+  const availability = data.parkingAvailability;
+  const state = availability?.state || (data.parkingFull === true ? 'waiting' : data.parkingFull === false ? 'available' : 'unknown');
+  const open = state === 'available', full = state === 'full';
+  const remaining = availability?.remaining;
+  const counted = open && Number.isInteger(remaining) && remaining > 0;
+  const title = open ? '空きあり' : full ? '満車' : state === 'waiting' || state === 'priority' ? 'キャンセル待ち受付中' : '空き状況を確認中';
+  const tone = open ? 'open' : full ? 'full' : state === 'unknown' ? 'neutral' : 'waiting';
+  el('parkingBoard').dataset.tone = el('parkingJump').dataset.tone = tone;
+  el('parkingSign').textContent = open ? '空' : full ? '満' : state === 'unknown' ? 'P' : '待';
+  el('parkingTitle').textContent = title;
+  el('parkingDetail').textContent = counted ? '残り '+remaining+'台 ／ 全'+availability.capacity+'台' :
+    open ? '先着順で駐車場を受付中' : full ? '空き0台 ／ キャンセル待ち受付中' :
+    state === 'priority' ? '空いた枠は先にお待ちのご家庭へご案内します' :
+    state === 'waiting' ? '駐車場のご案内は順番待ちです' : '申込完了時に結果をお知らせします';
+  el('parkingJump').textContent = '駐車場　'+title+(counted ? '・残り'+remaining+'台' : full ? '・キャンセル待ち' : '');
+  el('parkingHelp').textContent = open ? '先着順・1家庭1台。空きは申込中にも変わります。' : '大会への参加は引き続き申し込めます。';
+  el('parkingLabel').textContent = open || state === 'unknown' ? '駐車場を希望する（1家庭1台）' : '駐車場のキャンセル待ちを希望する';
+  el('parkingError').hidden = true;
+}
+async function updateParking() {
+  const button = el('parkingUpdate');
+  button.disabled = true;
+  button.textContent = '更新中…';
+  try {
+    const data = await api('form');
+    if (el('entry').hidden) return;
+    if (data.receipt) { showReceipt(data); return; }
+    if (data.window.state !== 'open') { await load(); return; }
+    settings = data;
+    renderParking(data);
+  } catch (_) {
+    el('parkingError').textContent = '空き状況を更新できませんでした。前回取得した状況を表示しています。';
+    el('parkingError').hidden = false;
+  } finally { button.disabled = false; button.textContent = '空きを更新'; }
+}
 function showReceipt(data) {
   pending = undefined;
   el('entry').hidden = el('review').hidden = el('reload').hidden = true;
@@ -197,9 +256,13 @@ function showReceipt(data) {
   status(data.existing ? '受付済みの申込内容を表示しています。' : '');
   const r = data.receipt;
   savedReceipt = r;
+  const reserved = r.parking === '確保', waiting = r.parking === 'キャンセル待ち';
+  el('personalParking').dataset.tone = reserved ? 'open' : waiting ? 'waiting' : 'neutral';
+  el('personalSign').textContent = reserved ? '✓' : waiting ? '待' : 'P';
+  el('personalResult').textContent = r.parkingLabel || r.parking;
   el('receipt').textContent = [r.event, '受付番号　'+r.id, r.school ? '通常練習で使用している小学校名　'+r.school : '', '', ...r.lines, '',
     '追加タオル　A '+r.extra.arena+'枚／B '+r.extra.festival+'枚（'+yen((r.extra.arena+r.extra.festival)*r.extraPrice)+'）',
-    '受取タオル　計'+r.totalTowels+'枚','申込合計　'+yen(r.total),'駐車場　'+r.parking].join('\n');
+    '受取タオル　計'+r.totalTowels+'枚','申込合計　'+yen(r.total)].join('\n');
   el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
     '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
   el('retry').hidden = data.delivery === 'accepted';
@@ -248,9 +311,7 @@ async function load() {
       return;
     }
     if (!el('children').childElementCount) addChild();
-    el('parkingHelp').textContent = settings.parkingFull ? '駐車場は満車です。大会には引き続き申し込めます。' :
-      '先着180台・1家庭1台。確保できたかは申込控えに記載します。満車の場合は駐車場のみキャンセル待ちです。';
-    el('parkingLabel').textContent = settings.parkingFull ? '駐車場のキャンセル待ちを希望する' : '駐車場を希望する（1家庭1台）';
+    renderParking(settings);
     el('extraHelp').textContent = '1枚'+yen(settings.prices.extra)+'。参加券に付く分はここに含めません。';
     el('entry').hidden = false; el('review').hidden = true; status('');
   } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
@@ -268,7 +329,7 @@ el('entry').onsubmit = event => {
   }
   const lines = o.children.map(c => c.name+'（'+c.grade+(c.school && c.school !== o.school ? '・'+c.school : '')+'）\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
   el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加タオル　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚',
-    '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking?'希望する（満車時はキャンセル待ち）':'希望なし')].join('\n');
+    '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); window.scrollTo(0,0);
 };
 el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); };
@@ -283,6 +344,7 @@ el('confirm').onclick = async () => {
   finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
 };
 el('retry').onclick = requestChatReceipt;
+el('parkingUpdate').onclick = updateParking;
 el('reload').onclick=load;
 window.addEventListener('DOMContentLoaded',load);
 document.addEventListener('visibilitychange',() => {
