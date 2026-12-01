@@ -22,6 +22,7 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .gallery figcaption{font-size:14px;margin-top:4px}.gallery{margin:12px 0}.secondary{margin-top:12px}
 .choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
 .help{font-size:15px}.money{font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
+.included-towels{margin:8px 0 12px;padding-left:10px;border-left:3px solid var(--accent);font-weight:600}
 .park-state{--park-ink:#514f48;--park-bg:#f1f0eb;--park-edge:#cecbc1}
 .park-state[data-tone=open]{--park-ink:#14583f;--park-bg:#edf7f0;--park-edge:#9fc7ac}
 .park-state[data-tone=full]{--park-ink:#8b3025;--park-bg:#fff1eb;--park-edge:#dcb2a5}
@@ -61,7 +62,10 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
 <figure><img src="/grand-fes/towel-festival.jpg" alt="B フェスティバル柄の公式タオル"><figcaption>B フェスティバル</figcaption></figure>
 </div><div id="children"></div><button type="button" id="add" class="secondary">＋ 兄弟・姉妹を追加</button></section>
-<fieldset><legend>追加のタオル</legend><p class="help" id="extraHelp"></p>
+<fieldset id="extraTowels"><legend>タオルの追加購入（任意）</legend>
+<p class="help">タオル付き参加券には、選んだ柄のタオルが1枚付きます。</p>
+<p class="included-towels" id="includedTowels"></p>
+<p class="help" id="extraHelp"></p>
 <div class="pair"><label class="field"><span>A アリーナ（枚）</span><input id="arena" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label>
 <label class="field"><span>B フェスティバル（枚）</span><input id="festival" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label></div></fieldset>
 <fieldset id="parkingSection"><legend>会場の駐車場</legend>
@@ -210,7 +214,9 @@ function refresh() {
   el('add').hidden = boxes.length >= settings.maxChildren;
   const o = order(), t = totals(o);
   el('phoneField').hidden = !o.parking; el('phone').required = o.parking;
-  el('quantity').textContent = 'タオル　参加券に付く分 ' + t.withTowel + '枚 ＋ 追加 ' + t.extra + '枚';
+  const includedA = o.children.filter(child => child.ticket === 'arena').length;
+  el('includedTowels').textContent = '参加券に含まれる分　A ' + includedA + '枚／B ' + (t.withTowel - includedA) + '枚';
+  el('quantity').textContent = '受取タオル　計' + t.towels + '枚（参加券 ' + t.withTowel + '枚 ＋ 追加購入 ' + t.extra + '枚）';
   el('total').textContent = yen(t.total);
 }
 function renderParking(data) {
@@ -261,7 +267,7 @@ function showReceipt(data) {
   el('personalSign').textContent = reserved ? '✓' : waiting ? '待' : 'P';
   el('personalResult').textContent = r.parkingLabel || r.parking;
   el('receipt').textContent = [r.event, '受付番号　'+r.id, r.school ? '通常練習で使用している小学校名　'+r.school : '', '', ...r.lines, '',
-    '追加タオル　A '+r.extra.arena+'枚／B '+r.extra.festival+'枚（'+yen((r.extra.arena+r.extra.festival)*r.extraPrice)+'）',
+    '追加購入分　A '+r.extra.arena+'枚／B '+r.extra.festival+'枚（'+yen((r.extra.arena+r.extra.festival)*r.extraPrice)+'）',
     '受取タオル　計'+r.totalTowels+'枚','申込合計　'+yen(r.total)].join('\n');
   el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
     '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
@@ -312,7 +318,7 @@ async function load() {
     }
     if (!el('children').childElementCount) addChild();
     renderParking(settings);
-    el('extraHelp').textContent = '1枚'+yen(settings.prices.extra)+'。参加券に付く分はここに含めません。';
+    el('extraHelp').textContent = 'さらに購入したい枚数を柄ごとに入力してください（1枚'+yen(settings.prices.extra)+'）。追加しない場合は、どちらも0枚のままでお進みください。';
     el('entry').hidden = false; el('review').hidden = true; status('');
   } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
   finally { loading=false; }
@@ -328,7 +334,7 @@ el('entry').onsubmit = event => {
     status(friendly(new Error('fes_phone')),true); el('phone').focus(); return;
   }
   const lines = o.children.map(c => c.name+'（'+c.grade+(c.school && c.school !== o.school ? '・'+c.school : '')+'）\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
-  el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加タオル　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚',
+  el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加購入分　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚（'+yen(t.extra * settings.prices.extra)+'）',
     '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); window.scrollTo(0,0);
 };
