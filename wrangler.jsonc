@@ -14,9 +14,18 @@
   },
   "queues": {
     "producers": [
-      { "binding": "LINE_WEBHOOK_QUEUE", "queue": "prospect-line-webhook-events" }
+      { "binding": "LINE_WEBHOOK_QUEUE", "queue": "prospect-line-webhook-events" },
+      { "binding": "GRAND_FES_RECEIPTS", "queue": "prospect-grand-fes-receipts" }
     ],
     "consumers": [
+      {
+        "queue": "prospect-grand-fes-receipts",
+        "max_batch_size": 10,
+        "max_batch_timeout": 1,
+        "max_retries": 100,
+        "max_concurrency": 1,
+        "dead_letter_queue": "prospect-line-webhook-events-dlq"
+      },
       {
         "queue": "prospect-line-webhook-events",
         "max_batch_size": 10,

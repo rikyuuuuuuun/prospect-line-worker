@@ -287,7 +287,19 @@ async function prepareLineForward_(ctx, env, routeKey, body) {
 // at a time (GAS serialises intake behind a script lock anyway); a failure retries only
 // that message with exponential backoff, then moves to the dead-letter queue.
 export async function consumeLineWebhookBatch_(batch, env, ctx) {
+  const { grandFesConfirmation, commitGrandFesBatch, deliverGrandFesBatch, GRAND_FES_RECEIPT_QUEUE } = await import('./grand-fes-queue.js');
+  if (batch.queue === GRAND_FES_RECEIPT_QUEUE) return deliverGrandFesBatch(batch.messages, env, ROUTES, forwardToGas_);
+  const confirmed = [];
+  const ordinary = [];
   for (const message of batch.messages) {
+    const entry = env.GRAND_FES_RECEIPTS && grandFesConfirmation(message.body, ROUTES);
+    if (entry) {
+      await prepareLineForward_(ctx, env, entry.route, message.body.body);
+      confirmed.push({entry,message});
+    } else ordinary.push(message);
+  }
+  if (confirmed.length) await commitGrandFesBatch(confirmed, env, forwardToGas_);
+  for (const message of ordinary) {
     const item = message.body;
     if (!item || item.v !== LINE_WEBHOOK_MESSAGE_VERSION || !ROUTES[item.route] || typeof item.body !== 'string') {
       console.error(JSON.stringify({ event: 'line_webhook_message_invalid', id: message.id }));
