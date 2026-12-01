@@ -8,6 +8,14 @@ const request = (path, body) => worker.fetch(new Request(origin+path, body ? {
 } : undefined), env, {});
 afterEach(() => vi.restoreAllMocks());
 
+it('アプリから会場別の内部送信・点検を直接実行できない',async()=>{
+  const outbound=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected outbound call'));
+  for(const action of ['send','status']){
+    expect((await request('/internal/grand-fes/'+action,{id:'GF27-001',route:'b/tsuruse'})).status).toBe(403);
+  }
+  expect(outbound).not.toHaveBeenCalled();
+});
+
 it('受付前にLINEログインも台帳アクセスも使わず現在時刻だけを返す', async () => {
   const upstream = vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected upstream request'));
   const start = Date.now();

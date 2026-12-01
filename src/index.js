@@ -97,6 +97,16 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = normalizePath_(url.pathname);
+    if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send'].includes(path)) {
+      if (!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY, request.headers.get('authorization') || '')) {
+        return json_({ok:false},403);
+      }
+      try {
+        const {handleVenueLine} = await import('./grand-fes-line.js');
+        const result = await handleVenueLine(path.split('/').pop(),await readJsonBody_(request),env,ROUTES,forwardToGas_);
+        return json_(result,result.ok ? 200 : 503);
+      } catch (_) { return json_({ok:false,state:'unavailable'},503); }
+    }
 
     if (request.method === 'GET' && (path === '' || path === 'health')) {
       return json_({
