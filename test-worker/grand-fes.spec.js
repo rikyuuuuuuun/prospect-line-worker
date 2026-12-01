@@ -14,7 +14,9 @@ it.each(['/apply?activity=grand-fes-2027','/apply?liff.state=%2F%3Factivity%3Dgr
     expect(response.status).toBe(200);
     const page = await response.text();
     expect(page).toContain('GRAND FES 2027');
-    expect(page).toContain('1人目のお子さまの所属会場');
+    expect(page).toContain('通常練習で使用している小学校名');
+    expect(page).not.toContain('所属会場</span><select');
+    expect(page).not.toContain('settings.routes');
     expect(page).not.toContain('__ACTIVITY_LIFF_ID__');
   });
 
