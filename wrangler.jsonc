@@ -4,7 +4,11 @@
   "main": "src/worker.js",
   "assets": { "directory": "./public" },
   "compatibility_date": "2026-08-12",
-  "vars": { "TRIAL_CONFIG_BRIDGE_ONLY": "false", "LINE_WEBHOOK_MODE": "queue" },
+  "vars": {
+    "TRIAL_CONFIG_BRIDGE_ONLY": "false",
+    "LINE_WEBHOOK_MODE": "queue",
+    "GRAND_FES_REHEARSAL_INVITE_HASH": "476c1ce8685731a4c7264814b335e41cbbe54372798f0dfa71e8368abbda8a05"
+  },
   "triggers": {
     "crons": []
   },

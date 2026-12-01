@@ -78,6 +78,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="poster-art"><img src="/grand-fes/event-poster.jpg" width="990" height="1400" fetchpriority="high" alt="GRAND FES 2027 大会ポスター。スポットライトの中で宙返りする選手と金色の大会ロゴ。2027年1月31日、大宮体育館。"></div>
 <div class="event-info"><p><time datetime="2027-01-31"><span class="event-year">2027</span> 1.31</time><small>（日）</small></p><strong>大宮体育館</strong></div></header>
 <div class="application">
+<p id="staffNotice" class="status" hidden><strong>スタッフ用・LINE実機テスト</strong><br>お子さまの名前には架空の名前を入力してください。控えはこのトークに届きます。本番の参加券・駐車枠は消費しません。</p>
 <p id="status" class="status" role="status" aria-live="polite">受付状況を確認しています…</p>
 <section id="waiting" class="slip" aria-labelledby="openingTitle" hidden>
 <h2 id="openingTitle">申込受付開始</h2>
@@ -123,6 +124,12 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <script>
 'use strict';
 const el = id => document.getElementById(id);
+const urlParams = new URLSearchParams(location.search);
+const liffState = urlParams.get('liff.state') || '';
+const stateParams = new URLSearchParams(liffState.includes('?') ? liffState.slice(liffState.indexOf('?')+1) : liffState);
+const rehearsalInvite = urlParams.get('rehearsal') ?? stateParams.get('rehearsal');
+const rehearsal = rehearsalInvite !== null;
+const chatPrefix = rehearsal ? '【スタッフテスト】' : '';
 const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
 let settings, pending, savedReceipt;
 let countdownTimer, loading = false;
@@ -134,7 +141,7 @@ function status(message, error=false) {
 async function api(action, order) {
   const result = await fetch('/api/grand-fes/' + action, {
     method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-    body:JSON.stringify({idToken:liff.getIDToken(), order}), signal:AbortSignal.timeout(60000)
+    body:JSON.stringify({idToken:liff.getIDToken(), order, ...(rehearsal ? {rehearsalInvite} : {})}), signal:AbortSignal.timeout(60000)
   });
   const data = await result.json();
   if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
@@ -168,6 +175,7 @@ function showCountdown(opensAt, now) {
   tick();
 }
 function friendly(error) {
+  if (error.message === 'fes_invite') return '実機テスト用のリンクをもう一度、会場の公式LINEの個別トークから開いてください。';
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
     fes_chat:'会場の公式LINEの個別トークに届いたリンクから開き、LINEのメッセージ送信を許可してください。',
     fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、同じリンクから受付状況を確認し、もう一度お申し込みください。',
@@ -337,7 +345,7 @@ async function requestChatReceipt() {
       el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEの個別トークで同じリンクを開き、メッセージ送信を許可してください。';
       return;
     }
-    await liff.sendMessages([{type:'text',text:'GRAND FES 2027 申込控えを受け取る\n'+savedReceipt.id}]);
+    await liff.sendMessages([{type:'text',text:chatPrefix+'GRAND FES 2027 申込控えを受け取る\n'+savedReceipt.id}]);
     el('delivery').textContent = '控えの受け取りを依頼しました。公式LINEの個別トークに戻ってご確認ください。';
   } catch (_) {
     el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEから開き直すと、控えの受け取りを再試行できます。';
@@ -351,9 +359,12 @@ async function load() {
   el('waiting').hidden = true;
   status('受付状況を確認しています…');
   try {
-    const now = await serverTime();
-    const opensAt = Date.parse(el('opensAt').dateTime);
-    if (now < opensAt) { showCountdown(opensAt, now); return; }
+    el('staffNotice').hidden = !rehearsal;
+    if (!rehearsal) {
+      const now = await serverTime();
+      const opensAt = Date.parse(el('opensAt').dateTime);
+      if (now < opensAt) { showCountdown(opensAt, now); return; }
+    }
     status('LINEで申込状況を確認しています…');
     if (!window.liff) throw new Error('sdk');
     await liff.init({liffId:'__ACTIVITY_LIFF_ID__',withLoginOnExternalBrowser:true});
@@ -399,7 +410,7 @@ async function submitInChat() {
   const draft = await api('submit', pending);
   if (draft.receipt) return draft;
   if (!/^[a-f0-9]{32}$/.test(draft.confirmationCode || '')) throw new Error('fes_unavailable');
-  await liff.sendMessages([{type:'text', text:'GRAND FES 2027 申込を送信します\n照合番号 '+draft.confirmationCode}]);
+  await liff.sendMessages([{type:'text', text:chatPrefix+'GRAND FES 2027 申込を送信します\n照合番号 '+draft.confirmationCode}]);
   status('受付状況を確認しています。受付が完了すると、公式LINEのトークにも控えが届きます。');
   for (const delay of [2000, 3000, 5000, 8000, 12000]) {
     await new Promise(resolve => setTimeout(resolve, delay));

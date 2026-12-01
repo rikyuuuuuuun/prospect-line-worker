@@ -86,6 +86,24 @@ it('本人確認失敗時は台帳へ転送せず、旧GASの応答を受付成�
   expect((await request('/api/grand-fes/submit',{idToken:'fixture'})).status).toBe(503);
 });
 
+it('テスト招待とLINE本人を確認してから専用台帳を選び、招待値は台帳へ送らない',async()=>{
+  const invite='a7'.repeat(24);
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite))),n=>n.toString(16).padStart(2,'0')).join('');
+  const posts=[];
+  const upstream=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,opts)=>{
+    if(String(url).includes('oauth2')) return Response.json({sub:'U'+'a'.repeat(32),aud:env.LINE_LOGIN_CHANNEL_ID});
+    posts.push(JSON.parse(opts.body)); return Response.json({ok:true,window:{state:'open'}});
+  });
+  const call=body=>worker.fetch(new Request(origin+'/api/grand-fes/form',{method:'POST',body:JSON.stringify({idToken:'fixture',...body})}),
+    {...env,GRAND_FES_REHEARSAL_INVITE_HASH:hash},{});
+  for (const value of ['', 'b'.repeat(48), null]) expect((await call({rehearsalInvite:value})).status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+  expect((await call({rehearsalInvite:invite})).status).toBe(200);
+  expect(posts[0].staffRehearsal).toBe(true);expect(posts[0]).not.toHaveProperty('rehearsalInvite');
+  expect((await call({staffRehearsal:true})).status).toBe(200);
+  expect(posts[1]).not.toHaveProperty('staffRehearsal');
+});
+
 it('仮入力は照合番号だけを返し、申込経由チームの指定を受け付けない',async()=>{
   const code='0123456789abcdef0123456789abcdef';
   vi.spyOn(globalThis,'fetch').mockImplementation(async (url,opts)=>{
