@@ -141,7 +141,17 @@ export default {
     }
 
     if (request.method === 'GET' && (path === 'apply' || path.startsWith('apply/'))) {
+      const state = url.searchParams.get('liff.state') || '';
+      const params = state.includes('?') ? state.slice(state.indexOf('?') + 1) : state;
+      if ((url.searchParams.get('activity') || new URLSearchParams(params).get('activity')) === 'grand-fes-2027') {
+        const { default: template } = await import('./grand-fes.html');
+        return html_(template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID));
+      }
       return html_(buildActivityApplicationHtml_(ACTIVITY_LIFF_ID));
+    }
+
+    if (request.method === 'POST' && ['form', 'submit', 'receipt'].some(action => path === 'api/grand-fes/' + action)) {
+      return handleGrandFes_(request, env, path.split('/').pop());
     }
 
     if (request.method === 'POST' && path === 'api/reservations/availability') {
@@ -731,6 +741,26 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
   if (reservation.receptionType === 'reservation' && !availability.dates.some(function (item) {
     return item === reservation.experienceDate;
   })) throw new Error('selected_date_unavailable');
+}
+
+async function handleGrandFes_(request, env, action) {
+  try {
+    const body = await readJsonBody_(request);
+    const identity = await verifyLineIdToken_(body.idToken, env);
+    const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
+      source: 'grand_fes_' + action, lineUserId: identity.sub,
+      order: action === 'submit' ? body.order : undefined,
+    }), 1);
+    if (result?.ok === true && (action === 'form' ? result.window?.state : result.receipt?.id)) {
+      return json_(result, 200);
+    }
+    const known = { fes_input: 400, fes_phone: 400, fes_duplicate_child: 400, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
+    const status = known[result?.message];
+    return json_({ ok: false, message: status ? result.message : 'fes_unavailable' }, status || 503);
+  } catch (error) {
+    if (error.message === 'invalid_line_identity') return json_({ ok: false, message: 'invalid_line_identity' }, 401);
+    return json_({ ok: false, message: 'fes_unavailable' }, 503);
+  }
 }
 
 async function handleActivityForm_(request, env) {

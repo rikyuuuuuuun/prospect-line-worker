@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>GRAND FES 2027｜大会申込</title>
+<style>
+:root{color-scheme:light;--ink:#25241e;--sub:#5c584b;--edge:#d9d5c8;--paper:#fffefa;--accent:#e4bc51}
+*{box-sizing:border-box}body{margin:0;background:#f4f2eb;color:var(--ink);font:16px/1.6 system-ui,"Yu Gothic",sans-serif}
+main{max-width:520px;margin:auto;padding:28px 20px 56px}header{border-top:5px solid var(--ink);padding-top:14px}
+h1{font:800 clamp(30px,8vw,44px)/1.05 "Arial Narrow",Arial,sans-serif;letter-spacing:-.045em;margin:0 0 6px}
+h2,legend{font-size:20px;font-weight:650;margin:0 0 12px}h3{font-size:16px;margin:0}
+p,figure{margin:0}header p,.help,figcaption{color:var(--sub)}section,fieldset{margin:24px 0 0}
+fieldset{min-width:0;padding:0;border:0}.child,.slip{padding:16px;background:var(--paper);border:1px solid var(--edge);border-radius:8px}
+.child+.child{margin-top:12px}.row,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.field{display:block;margin:12px 0 0}.field>span{display:block;margin-bottom:4px}
+input:not([type=checkbox]),select,button{min-height:44px;font:inherit;color:var(--ink);border-radius:6px}
+input:not([type=checkbox]),select{width:100%;padding:8px;background:white;border:1px solid #a8a598}
+button{padding:8px 14px;background:var(--paper);border:1px solid #a8a598;cursor:pointer}
+button.primary{width:100%;background:var(--ink);border-color:var(--ink);color:white;font-weight:600}
+button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #906510;outline-offset:2px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.gallery img{display:block;width:100%;aspect-ratio:2.5;object-fit:contain;background:white;border-radius:4px}
+.gallery figcaption{font-size:14px;margin-top:4px}.gallery{margin:12px 0}.secondary{margin-top:12px}
+.choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
+.help{font-size:15px}.money{font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
+.total output{font-size:25px;font-weight:700}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
+.error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+</style>
+<script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+</head>
+<body><main>
+<header><h1>GRAND FES 2027</h1><p>参加申し込み｜1月31日（日） 大宮体育館</p></header>
+<p id="status" class="status" role="status" aria-live="polite">LINEで申込状況を確認しています…</p>
+<button id="reload" type="button" class="secondary" hidden>申込状況を確認する</button>
+<form id="entry" hidden>
+<section><h2>参加するお子さま</h2>
+<p class="help">兄弟・姉妹は一緒にお申し込みください。参加券は一人ずつ選べます。</p>
+<div class="pair gallery">
+<figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
+<figure><img src="/grand-fes/towel-festival.jpg" alt="B フェスティバル柄の公式タオル"><figcaption>B フェスティバル</figcaption></figure>
+</div><div id="children"></div><button type="button" id="add" class="secondary">＋ 兄弟・姉妹を追加</button></section>
+<fieldset><legend>追加のタオル</legend><p class="help" id="extraHelp"></p>
+<div class="pair"><label class="field"><span>A アリーナ（枚）</span><input id="arena" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label>
+<label class="field"><span>B フェスティバル（枚）</span><input id="festival" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label></div></fieldset>
+<fieldset><legend>会場の駐車場</legend><p class="help" id="parkingHelp"></p>
+<label class="choice"><input id="parking" type="checkbox"><span id="parkingLabel">駐車場を希望する（1家庭1台）</span></label>
+<label class="field" id="phoneField" hidden><span>ご家庭の代表電話番号</span><input id="phone" type="tel" autocomplete="tel" maxlength="20" aria-describedby="phoneHint"><small id="phoneHint" class="help">同じご家庭で駐車場を二重に確保しないために使います。</small></label></fieldset>
+<section><h2>LINEの申込控え</h2><label class="field"><span>控えを受け取る公式LINE</span><select id="sender"></select></label>
+<p class="help">選んだ会場の公式LINEを友だち追加しておいてください。</p></section>
+<section class="slip money"><h2>ご家族の合計</h2><p id="quantity"></p>
+<div class="row total"><span>申込金額</span><output id="total" aria-live="polite"></output></div></section>
+<div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
+</form>
+<section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
+<div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
+<section id="saved" hidden><h2>お申し込みを受け付けました</h2><div class="slip"><pre id="receipt"></pre></div>
+<p id="delivery" class="status"></p><button type="button" class="secondary" id="retry" hidden>LINEへの送信を再試行する</button>
+<p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const yen = n => n.toLocaleString('ja-JP') + '円';
+const labels = {none:'タオルなし',arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル'};
+let settings, pending;
+const selectedRoute = () => el('sender').value || el('children').querySelector('[name=route]')?.value;
+const routeName = key => settings.routes.find(r => r.key === key)?.label || '';
+function status(message, error=false) {
+  el('status').textContent = message;
+  el('status').classList.toggle('error', error);
+  el('status').hidden = !message;
+}
+async function api(action, order) {
+  const result = await fetch('/api/grand-fes/' + action, {
+    method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
+    body:JSON.stringify({idToken:liff.getIDToken(), order}), signal:AbortSignal.timeout(60000)
+  });
+  const data = await result.json();
+  if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
+  return data;
+}
+function friendly(error) {
+  const messages = {fes_closed:'受付期間外です。',fes_input:'お子さまの氏名、所属会場、参加券、追加枚数をご確認ください。',
+    fes_phone:'代表電話番号を市外局番から10桁または11桁で入力してください。',
+    fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
+    invalid_line_identity:'LINEの認証期限が切れました。申込リンクを開き直してください。'};
+  return messages[error.message] || '通信を確認できませんでした。同じLINEから申込状況をもう一度確認してください。';
+}
+function addChild() {
+  const box = document.createElement('div');
+  box.className = 'child';
+  box.innerHTML = '<div class="top"><h3></h3><button class="remove" type="button">削除</button></div>'+
+    '<label class="field"><span>氏名（フルネーム）</span><input name="child" maxlength="60" required></label>'+
+    '<label class="field"><span>所属会場</span><select name="route" required></select></label>'+
+    '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
+  const route = box.querySelector('[name=route]');
+  route.add(new Option('会場を選ぶ',''));
+  settings.routes.forEach(r => route.add(new Option(r.label,r.key)));
+  route.value = el('children').querySelector('[name=route]')?.value || '';
+  const ticket = box.querySelector('[name=ticket]');
+  ticket.add(new Option('参加券を選ぶ',''));
+  Object.entries(labels).forEach(([id,label]) => ticket.add(new Option(label + '　' + yen(id === 'none' ? settings.prices.ticket : settings.prices.towelTicket),id)));
+  box.querySelector('button').onclick = () => { box.remove(); refresh(); };
+  el('children').append(box);
+  refresh();
+  return box;
+}
+function order() {
+  const children = Array.from(el('children').children, box => ({
+    name:box.querySelector('[name=child]').value.trim(), route:box.querySelector('[name=route]').value,
+    ticket:box.querySelector('[name=ticket]').value
+  }));
+  return {children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
+    parking:el('parking').checked, familyPhone:el('parking').checked ? el('phone').value : '', sender:selectedRoute()};
+}
+function totals(o) {
+  const withTowel = o.children.filter(c => c.ticket === 'arena' || c.ticket === 'festival').length;
+  const without = o.children.filter(c => c.ticket === 'none').length;
+  const extra = o.extra.arena + o.extra.festival;
+  return {withTowel, extra, towels:withTowel + extra,
+    total:withTowel * settings.prices.towelTicket + without * settings.prices.ticket + extra * settings.prices.extra};
+}
+function refresh() {
+  const boxes = Array.from(el('children').children);
+  boxes.forEach((b,i) => { b.querySelector('h3').textContent = 'お子さま ' + (i+1);
+    b.querySelector('.remove').hidden = boxes.length === 1; });
+  el('add').hidden = boxes.length >= settings.maxChildren;
+  const o = order(), t = totals(o);
+  el('phoneField').hidden = !o.parking; el('phone').required = o.parking;
+  el('quantity').textContent = 'タオル　参加券に付く分 ' + t.withTowel + '枚 ＋ 追加 ' + t.extra + '枚';
+  el('total').textContent = yen(t.total);
+}
+function showReceipt(data) {
+  pending = undefined;
+  el('entry').hidden = el('review').hidden = el('reload').hidden = true;
+  el('saved').hidden = false;
+  status(data.existing ? '受付済みの申込内容を表示しています。' : '');
+  const r = data.receipt;
+  el('receipt').textContent = [r.event, '受付番号　'+r.id, '', ...r.lines, '',
+    '追加タオル　A '+r.extra.arena+'枚／B '+r.extra.festival+'枚（'+yen((r.extra.arena+r.extra.festival)*r.extraPrice)+'）',
+    '受取タオル　計'+r.totalTowels+'枚','申込合計　'+yen(r.total),'駐車場　'+r.parking].join('\n');
+  el('delivery').textContent = data.delivery === 'accepted' ? 'LINEへ控えの送信を依頼しました。' :
+    '申込は保存済みです。LINEへの送信が完了していません。';
+  el('retry').hidden = data.delivery === 'accepted';
+  window.scrollTo(0,0);
+}
+async function load() {
+  el('reload').hidden = true;
+  status('LINEで申込状況を確認しています…');
+  try {
+    if (!window.liff) throw new Error('sdk');
+    await liff.init({liffId:'__ACTIVITY_LIFF_ID__',withLoginOnExternalBrowser:true});
+    if (!liff.isLoggedIn()) { liff.login({redirectUri:location.href}); return; }
+    settings = await api('form');
+    if (settings.receipt) { showReceipt(settings); return; }
+    if (settings.window.state !== 'open') {
+      el('review').hidden = el('entry').hidden = true;
+      status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
+      return;
+    }
+    if (!el('children').childElementCount) {
+      el('sender').add(new Option('1人目のお子さまの所属会場',''));
+      settings.routes.forEach(r => el('sender').add(new Option(r.label,r.key)));
+      addChild();
+    }
+    el('parkingHelp').textContent = settings.parkingFull ? '駐車場は満車です。大会には引き続き申し込めます。' :
+      '先着180台・1家庭1台。確保できたかは申込控えに記載します。満車の場合は駐車場のみキャンセル待ちです。';
+    el('parkingLabel').textContent = settings.parkingFull ? '駐車場のキャンセル待ちを希望する' : '駐車場を希望する（1家庭1台）';
+    el('extraHelp').textContent = '1枚'+yen(settings.prices.extra)+'。参加券に付く分はここに含めません。';
+    el('entry').hidden = false; el('review').hidden = true; status('');
+  } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
+}
+el('entry').oninput = () => { if (el('status').classList.contains('error')) status(''); refresh(); };
+el('entry').onchange = refresh;
+el('add').onclick = () => addChild().querySelector('input').focus();
+el('entry').onsubmit = event => {
+  event.preventDefault();
+  const o = order(), t = totals(o);
+  if (o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
+  if (o.parking && !/^0\d{9,10}$/.test(o.familyPhone.normalize('NFKC').replace(/[\s()-]/g,''))) {
+    status(friendly(new Error('fes_phone')),true); el('phone').focus(); return;
+  }
+  const lines = o.children.map(c => c.name+'（'+routeName(c.route)+'）\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
+  el('summary').textContent = [...lines,'','追加タオル　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚',
+    '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking?'希望する（満車時はキャンセル待ち）':'希望なし'),
+    '控えの送信元　'+routeName(o.sender)].join('\n');
+  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); window.scrollTo(0,0);
+};
+el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); };
+el('confirm').onclick = async () => {
+  el('confirm').disabled = el('edit').disabled = true; el('confirm').textContent='受付中…';
+  try { showReceipt(await api('submit',pending)); }
+  catch(error) { status(friendly(error),true); el('reload').hidden=false; }
+  finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
+};
+el('retry').onclick = async () => {
+  el('retry').disabled=true;
+  try { showReceipt(await api('receipt')); } catch(error) { status(friendly(error),true); }
+  finally { el('retry').disabled=false; }
+};
+el('reload').onclick=load;
+window.addEventListener('DOMContentLoaded',load);
+</script></body></html>
