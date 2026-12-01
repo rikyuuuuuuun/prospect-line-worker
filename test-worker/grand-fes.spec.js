@@ -1,12 +1,25 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/worker.js';
+import {handleVenueLine} from '../src/grand-fes-line.js';
 
 const origin = 'https://fixture.invalid';
 const request = (path, body) => worker.fetch(new Request(origin+path, body ? {
   method:'POST', body:JSON.stringify(body)
 } : undefined), env, {});
 afterEach(() => vi.restoreAllMocks());
+
+it('本番の互換日でもLINEへのリクエストを作れ、会場の接続状態を照合できる',async()=>{
+  const route='b/tsuruse';
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (url,init)=>{
+    const req=new Request(url,init);
+    expect(req.redirect).toBe('manual');
+    if(req.url.endsWith('/token'))return Response.json({access_token:'fixture'});
+    return Response.json({active:true,endpoint:'https://prospect-line-webhook.line-harness-trampoline.workers.dev/line/'+route});
+  });
+  expect(await handleVenueLine('status',{route,channelId:'1234567890'},{SECRET:'test'},{[route]:{secretBinding:'SECRET'}}))
+    .toEqual({ok:true,state:'ready'});
+});
 
 it('アプリから会場別の内部送信・点検を直接実行できない',async()=>{
   const outbound=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected outbound call'));
