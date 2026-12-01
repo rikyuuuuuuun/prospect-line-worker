@@ -4,22 +4,38 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>GRAND FES 2027｜大会申込</title>
 <style>
-:root{color-scheme:light;--ink:#25241e;--sub:#5c584b;--edge:#d9d5c8;--paper:#fffefa;--accent:#e4bc51}
-*{box-sizing:border-box}body{margin:0;background:#f4f2eb;color:var(--ink);font:16px/1.6 system-ui,"Yu Gothic",sans-serif}
-main{max-width:520px;margin:auto;padding:28px 20px 56px}header{border-top:5px solid var(--ink);padding-top:14px}
-h1{font:800 clamp(30px,8vw,44px)/1.05 "Arial Narrow",Arial,sans-serif;letter-spacing:-.045em;margin:0 0 6px}
-h2,legend{font-size:20px;font-weight:650;margin:0 0 12px}h3{font-size:16px;margin:0}
-p,figure{margin:0}header p,.help,figcaption{color:var(--sub)}section,fieldset{margin:24px 0 0}
-fieldset{min-width:0;padding:0;border:0}.child,.slip{padding:16px;background:var(--paper);border:1px solid var(--edge);border-radius:8px}
+:root{color-scheme:light;--ink:#221e1e;--sub:#615b56;--edge:#d8d0c4;--paper:#fffefa;--ground:#f5f2ec;--accent:#d8a74e;--red:#942732;--shadow:0 2px 5px #27190b0d}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.6 system-ui,"Yu Gothic",sans-serif}
+main{max-width:592px;margin:auto;padding:16px 16px 56px}.application{min-width:0}
+.event-poster{overflow:hidden;background:#181619;color:#fff;border-radius:8px;box-shadow:0 3px 14px #24171026}
+.poster-bar,.event-info{display:flex;align-items:center;justify-content:space-between}
+.poster-bar{min-height:32px;padding:4px 16px;border-bottom:1px solid #ffffff26;font-size:13px;font-weight:650}
+.poster-bar .club{font:800 14px/1.2 Arial,sans-serif;letter-spacing:.06em;color:#f4d18d}
+.poster-art{display:block;width:100%;aspect-ratio:.96;position:relative;overflow:hidden;background:#131010}
+.poster-art img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 7%}
+.event-info{justify-content:flex-start;gap:18px;padding:12px 18px;border-top:3px solid var(--accent);background:#231d20}
+.event-info p{display:flex;align-items:baseline;gap:6px}.event-info time{font:750 29px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#f6d28d}
+.event-info .event-year{font-size:14px;font-weight:600}
+.event-info small{font-size:14px}.event-info strong{border-left:1px solid #70645b;padding-left:18px;font-size:17px;font-weight:650}
+h2,legend{font-size:21px;font-weight:700;line-height:1.4;margin:0 0 12px}h3{font-size:16px;margin:0}
+p,figure{margin:0}.help,figcaption{color:var(--sub)}section,fieldset{margin:28px 0 0}
+fieldset{min-width:0;padding:0;border:0}.child,.slip{padding:18px;background:var(--paper);border:1px solid var(--edge);border-radius:8px;box-shadow:var(--shadow)}
 .child+.child{margin-top:12px}.row,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.field{display:block;margin:12px 0 0}.field>span{display:block;margin-bottom:4px}
+.field{display:block;margin:14px 0 0}.field>span{display:block;margin-bottom:5px;font-weight:580}
 input:not([type=checkbox]),select,button{min-height:44px;font:inherit;color:var(--ink);border-radius:6px}
-input:not([type=checkbox]),select{width:100%;padding:8px;background:white;border:1px solid #a8a598}
-button{padding:8px 14px;background:var(--paper);border:1px solid #a8a598;cursor:pointer}
-button.primary{width:100%;background:var(--ink);border-color:var(--ink);color:white;font-weight:600}
+input:not([type=checkbox]),select{width:100%;padding:9px 10px;background:#fff;border:1px solid #a9a197}
+button{padding:8px 14px;background:var(--paper);border:1px solid #a99e93;cursor:pointer;box-shadow:0 1px 2px #27190b12}
+button.primary{width:100%;position:relative;background:var(--red);border-color:var(--red);color:#fff;font-weight:700;min-height:50px;padding-inline:32px}
+button.primary::after{content:'';position:absolute;right:19px;top:50%;width:8px;height:8px;border-top:2px solid;border-right:2px solid;transform:translateY(-50%) rotate(45deg)}
+button:active:not(:disabled){transform:translateY(1px)}input[type=checkbox]{accent-color:var(--red)}
 button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #906510;outline-offset:2px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.gallery img{display:block;width:100%;aspect-ratio:2.5;object-fit:contain;background:white;border-radius:4px}
-.gallery figcaption{font-size:14px;margin-top:4px}.gallery{margin:12px 0}.secondary{margin-top:12px}
+.gallery figure{overflow:hidden;border:1px solid var(--edge);border-radius:6px;background:var(--paper)}
+.gallery img{border-radius:0}.gallery figcaption{padding:5px 8px;color:var(--ink);font-weight:600;font-size:14px}
+.gallery{margin:14px 0 18px}.secondary{margin-top:12px}
+.child .top{padding-bottom:10px;border-bottom:1px solid var(--edge)}.child h3{color:var(--red)}
+#entry>section>h2,#entry>fieldset>legend,#review>h2,#saved>h2{padding-left:12px;border-left:4px solid var(--red)}
+#entry>fieldset{padding-top:4px}#extraTowels,#parkingSection{border-bottom:1px solid var(--edge);padding-bottom:20px}
 .choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
 .help{font-size:15px}.money{font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
 .included-towels{margin:8px 0 12px;padding-left:10px;border-left:3px solid var(--accent);font-weight:600}
@@ -42,13 +58,26 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 @media print{
   @page{size:A4 landscape;margin:12mm}
   body.has-pass,body.has-pass main{margin:0;padding:0;background:white;max-width:none}
-  body.has-pass main>:not(#saved),body.has-pass #saved>:not(#parkingPass),body.has-pass #parkingPass>:not(img){display:none!important}
+  body.has-pass main{display:block}body.has-pass main>:not(.application),body.has-pass .application>:not(#saved),body.has-pass #saved>:not(#parkingPass),body.has-pass #parkingPass>:not(img){display:none!important}
   body.has-pass #saved,body.has-pass #parkingPass,body.has-pass #parkingPass img{margin:0;padding:0}
   body.has-pass #parkingPass img{width:100%;max-height:180mm;object-fit:contain;break-inside:avoid}
 }
-.total output{font-size:25px;font-weight:700}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
-#waiting time{display:block;font-size:20px;margin-bottom:16px}
-#remaining{display:block;font-variant-numeric:tabular-nums;font-size:clamp(18px,5.4vw,25px);font-weight:650}
+.total output{font-size:28px;font-weight:750}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
+#entry,#review,#saved{scroll-margin-top:16px}
+.money .total{border-top-style:dashed}
+#waiting{border-top:5px solid var(--red);padding:20px;position:relative}
+#waiting h2{color:var(--red);font-size:16px;margin:0 0 6px}
+#waiting time{display:block;font-size:clamp(19px,4.7vw,24px);font-weight:700;line-height:1.45}
+.countdown{margin:16px 0 12px;padding-top:12px;border-top:1px dashed #bcb0a2}
+.clock-face{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:6px;margin-top:6px}
+.clock-face>span{display:flex;align-items:baseline;justify-content:center;gap:4px;background:#272125;color:white;border-radius:4px;padding:8px 3px}
+.clock-face b{font:700 clamp(23px,6.2vw,32px)/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums}.clock-face small{font-size:13px;color:#f3d59b}
+@media screen and (min-width:820px){
+  main{max-width:1080px;display:grid;grid-template-columns:minmax(300px,.85fr) minmax(0,1.15fr);align-items:start;gap:clamp(28px,4vw,55px);padding:40px 32px 72px}
+  .event-poster{position:sticky;top:20px}.poster-art{aspect-ratio:auto}.poster-art img{height:auto}.event-info{display:none}
+  .application>section:first-of-type,.application>#entry:not([hidden])>.park-jump:first-child{margin-top:0}
+  .application #review,.application #saved{margin-top:0}
+}
 pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
 .error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 [hidden]{display:none!important}
@@ -56,12 +85,17 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 </head>
 <body><main>
-<header><h1>GRAND FES 2027</h1><p>参加申し込み｜1月31日（日） 大宮体育館</p></header>
+<header class="event-poster"><div class="poster-bar"><span class="club">PROSPECT</span><span>大会参加申込</span></div>
+<h1 class="visually">GRAND FES 2027 参加申し込み</h1>
+<div class="poster-art"><img src="/grand-fes/event-poster.jpg" width="990" height="1400" fetchpriority="high" alt="GRAND FES 2027 大会ポスター。スポットライトの中で宙返りする選手と金色の大会ロゴ。2027年1月31日、大宮体育館。"></div>
+<div class="event-info"><p><time datetime="2027-01-31"><span class="event-year">2027</span> 1.31</time><small>（日）</small></p><strong>大宮体育館</strong></div></header>
+<div class="application">
 <p id="status" class="status" role="status" aria-live="polite">受付状況を確認しています…</p>
 <section id="waiting" class="slip" aria-labelledby="openingTitle" hidden>
 <h2 id="openingTitle">申込受付開始</h2>
 <time id="opensAt" datetime="2026-12-20T12:00:00+09:00">12月20日（日）12:00（日本時間）</time>
-<span class="help">受付開始まで</span><span id="remaining" role="timer" aria-live="off"></span>
+<div class="countdown"><span class="help">受付開始まで</span><span id="remaining" class="visually" role="timer" aria-live="off"></span>
+<div class="clock-face" aria-hidden="true"><span><b id="clockHours"></b><small>時間</small></span><span><b id="clockMinutes"></b><small>分</small></span><span><b id="clockSeconds"></b><small>秒</small></span></div></div>
 <p class="help">時間になると、自動で申込画面に切り替わります。</p></section>
 <button id="reload" type="button" class="secondary" hidden>申込状況を確認する</button>
 <form id="entry" hidden>
@@ -105,7 +139,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="slip"><pre id="receipt"></pre></div>
 <p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>このトークで控えを受け取る</button>
 <p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
-</main>
+</div></main>
 <script>
 'use strict';
 const el = id => document.getElementById(id);
@@ -147,6 +181,9 @@ function showCountdown(opensAt, now) {
     const minutes = Math.floor(seconds / 60) % 60;
     el('remaining').textContent = 'あと ' + hours + '時間 ' + String(minutes).padStart(2,'0') +
       '分 ' + String(seconds % 60).padStart(2,'0') + '秒';
+    el('clockHours').textContent = hours;
+    el('clockMinutes').textContent = String(minutes).padStart(2,'0');
+    el('clockSeconds').textContent = String(seconds % 60).padStart(2,'0');
     countdownTimer = setTimeout(tick, Math.ceil(ms - (seconds - 1) * 1000));
   }
   tick();
@@ -339,7 +376,7 @@ function showReceipt(data) {
   el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
     '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
   el('retry').hidden = data.delivery === 'accepted';
-  window.scrollTo(0,0);
+  el('saved').scrollIntoView({block:'start'});
 }
 async function requestChatReceipt() {
   if (!savedReceipt || el('retry').disabled) return;
@@ -400,9 +437,9 @@ el('entry').onsubmit = event => {
   const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
   el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加購入分　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚（'+yen(t.extra * settings.prices.extra)+'）',
     '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
-  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); window.scrollTo(0,0);
+  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
 };
-el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); };
+el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
 el('confirm').onclick = async () => {
   el('confirm').disabled = el('edit').disabled = true; el('confirm').textContent='受付中…';
   try {
