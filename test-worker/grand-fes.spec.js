@@ -1,0 +1,79 @@
+import { env } from 'cloudflare:workers';
+import { afterEach, expect, it, vi } from 'vitest';
+import worker from '../src/worker.js';
+
+const origin = 'https://fixture.invalid';
+const request = (path, body) => worker.fetch(new Request(origin+path, body ? {
+  method:'POST', body:JSON.stringify(body)
+} : undefined), env, {});
+afterEach(() => vi.restoreAllMocks());
+
+it('受付前にLINEログインも台帳アクセスも使わず現在時刻だけを返す', async () => {
+  const upstream = vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected upstream request'));
+  const start = Date.now();
+  const response = await request('/api/grand-fes/time');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const time = await response.json();
+  expect(Object.keys(time)).toEqual(['now']);
+  expect(time.now).toBeGreaterThanOrEqual(start);
+  expect(time.now).toBeLessThanOrEqual(Date.now());
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it.each(['/apply?activity=grand-fes-2027','/apply?liff.state=%2F%3Factivity%3Dgrand-fes-2027'])(
+  '配布リンクとLIFF初回リダイレクトで大会画面を表示 %s', async path => {
+    const response = await request(path);
+    expect(response.status).toBe(200);
+    const page = await response.text();
+    expect(page).toContain('GRAND FES 2027');
+    expect(page).toContain('通常練習で使用している小学校名');
+    expect(page).not.toContain('所属会場</span><select');
+    expect(page).not.toContain('settings.routes');
+    expect(page).not.toContain('__ACTIVITY_LIFF_ID__');
+  });
+
+it('他の募集の既存画面を維持する', async () => {
+  expect(await (await request('/apply?activity=other')).text()).not.toContain('<title>GRAND FES');
+});
+
+it('台帳の照会・送信でトークンの本人だけを転送する', async () => {
+  const owner = 'U' + 'a'.repeat(32);
+  const calls = [];
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (url,opts) => {
+    if(String(url).includes('oauth2')) return Response.json({sub:owner,aud:env.LINE_LOGIN_CHANNEL_ID});
+    const payload = JSON.parse(opts.body);
+    calls.push(payload);
+    return Response.json(payload.source === 'grand_fes_form' ? {ok:true,window:{state:'open'}} :
+      {ok:true,receipt:{id:'GF27-FIXTURE'},delivery:'accepted'});
+  });
+  for (const action of ['form','submit','receipt']) {
+    const response = await request('/api/grand-fes/'+action,{idToken:'fixture',lineUserId:'wrong',order:{total:0}});
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  }
+  expect(calls.map(c=>c.lineUserId)).toEqual([owner,owner,owner]);
+  expect(calls.map(c=>c.source)).toEqual(['grand_fes_form','grand_fes_submit','grand_fes_receipt']);
+});
+
+it('本人確認失敗時は台帳へ転送せず、旧GASの応答を受付成功にしない',async()=>{
+  const fetcher=vi.spyOn(globalThis,'fetch').mockResolvedValueOnce(new Response('{}',{status:400}));
+  expect((await request('/api/grand-fes/form',{idToken:'invalid'})).status).toBe(401);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fetcher.mockResolvedValueOnce(Response.json({sub:'U'+'a'.repeat(32),aud:env.LINE_LOGIN_CHANNEL_ID}))
+    .mockResolvedValueOnce(Response.json({ok:true,processed:0}));
+  expect((await request('/api/grand-fes/submit',{idToken:'fixture'})).status).toBe(503);
+});
+
+it('仮入力は照合番号だけを返し、申込経由チームの指定を受け付けない',async()=>{
+  const code='0123456789abcdef0123456789abcdef';
+  vi.spyOn(globalThis,'fetch').mockImplementation(async (url,opts)=>{
+    if(String(url).includes('oauth2')) return Response.json({sub:'U'+'a'.repeat(32),aud:env.LINE_LOGIN_CHANNEL_ID});
+    const {order}=JSON.parse(opts.body);
+    expect(order).not.toHaveProperty('team');
+    expect(order).not.toHaveProperty('route');
+    return Response.json({ok:true,confirmationCode:code,team:'A',venue:'運営限定'});
+  });
+  const res=await request('/api/grand-fes/submit',{idToken:'fixture',order:{team:'B',route:'b/tsuruse'}});
+  expect(await res.json()).toEqual({ok:true,confirmationCode:code});
+});

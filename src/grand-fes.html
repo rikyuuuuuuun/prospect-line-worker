@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>GRAND FES 2027｜大会申込</title>
+<style>
+:root{color-scheme:light;--ink:#221e1e;--sub:#615b56;--edge:#d8d0c4;--paper:#fffefa;--ground:#f5f2ec;--accent:#d8a74e;--red:#942732;--shadow:0 2px 5px #27190b0d}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:16px/1.6 system-ui,"Yu Gothic",sans-serif}
+main{max-width:592px;margin:auto;padding:16px 16px 56px}.application{min-width:0}
+.event-poster{overflow:hidden;background:#181619;color:#fff;border-radius:8px;box-shadow:0 3px 14px #24171026}
+.poster-bar,.event-info{display:flex;align-items:center;justify-content:space-between}
+.poster-bar{min-height:32px;padding:4px 16px;border-bottom:1px solid #ffffff26;font-size:13px;font-weight:650}
+.poster-art{display:block;width:100%;aspect-ratio:.96;position:relative;overflow:hidden;background:#131010}
+.poster-art img{display:block;width:100%;height:100%;object-fit:cover;object-position:center 7%}
+.event-info{justify-content:flex-start;gap:18px;padding:12px 18px;border-top:3px solid var(--accent);background:#231d20}
+.event-info p{display:flex;align-items:baseline;gap:6px}.event-info time{font:750 29px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#f6d28d}
+.event-info .event-year{font-size:14px;font-weight:600}
+.event-info small{font-size:14px}.event-info strong{border-left:1px solid #70645b;padding-left:18px;font-size:17px;font-weight:650}
+h2,legend{font-size:21px;font-weight:700;line-height:1.4;margin:0 0 12px}h3{font-size:16px;margin:0}
+p,figure{margin:0}.help,figcaption{color:var(--sub)}section,fieldset{margin:28px 0 0}
+fieldset{min-width:0;padding:0;border:0}.child,.slip{padding:18px;background:var(--paper);border:1px solid var(--edge);border-radius:8px;box-shadow:var(--shadow)}
+.child+.child{margin-top:12px}.row,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.field{display:block;margin:14px 0 0}.field>span{display:block;margin-bottom:5px;font-weight:580}
+input:not([type=checkbox]),select,button{min-height:44px;font:inherit;color:var(--ink);border-radius:6px}
+input:not([type=checkbox]),select{width:100%;padding:9px 10px;background:#fff;border:1px solid #a9a197}
+button{padding:8px 14px;background:var(--paper);border:1px solid #a99e93;cursor:pointer;box-shadow:0 1px 2px #27190b12}
+button.primary{width:100%;position:relative;background:var(--red);border-color:var(--red);color:#fff;font-weight:700;min-height:50px;padding-inline:32px}
+button.primary::after{content:'';position:absolute;right:19px;top:50%;width:8px;height:8px;border-top:2px solid;border-right:2px solid;transform:translateY(-50%) rotate(45deg)}
+button:active:not(:disabled){transform:translateY(1px)}input[type=checkbox]{accent-color:var(--red)}
+button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #906510;outline-offset:2px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.gallery img{display:block;width:100%;aspect-ratio:2.5;object-fit:contain;background:white;border-radius:4px}
+.gallery figure{overflow:hidden;border:1px solid var(--edge);border-radius:6px;background:var(--paper)}
+.gallery img{border-radius:0}.gallery figcaption{padding:5px 8px;color:var(--ink);font-weight:600;font-size:14px}
+.gallery{margin:14px 0 18px}.secondary{margin-top:12px}
+.child .top{padding-bottom:10px;border-bottom:1px solid var(--edge)}.child h3{color:var(--red)}
+#entry>section>h2,#entry>fieldset>legend,#review>h2,#saved>h2{padding-left:12px;border-left:4px solid var(--red)}
+#entry>fieldset{padding-top:4px}#extraTowels,#parkingSection{border-bottom:1px solid var(--edge);padding-bottom:20px}
+.choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
+.help{font-size:15px}#quantity{white-space:pre-line;font-variant-numeric:tabular-nums}
+.included-towels{margin:8px 0 12px;padding-left:10px;border-left:3px solid var(--accent);font-weight:600}
+.park-state{--park-ink:#514f48;--park-bg:#f1f0eb;--park-edge:#cecbc1}
+.park-state[data-tone=open]{--park-ink:#14583f;--park-bg:#edf7f0;--park-edge:#9fc7ac}
+.park-state[data-tone=full]{--park-ink:#8b3025;--park-bg:#fff1eb;--park-edge:#dcb2a5}
+.park-state[data-tone=waiting]{--park-ink:#76490a;--park-bg:#fcf4df;--park-edge:#d5bd85}
+.park-jump{margin-top:16px;display:inline-flex;gap:8px;align-items:center;padding:4px 12px;min-height:44px;box-sizing:border-box;color:var(--park-ink);background:var(--park-bg);border:1px solid var(--park-edge);border-radius:6px;font-weight:600;text-decoration:none}
+.park-jump::after{content:'↓';margin-left:4px}
+.park-panel{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px 14px;align-items:center;padding:16px;background:var(--park-bg);color:var(--park-ink);border:1px solid var(--park-edge);border-radius:8px}
+.park-sign{display:grid;place-items:center;align-self:start;width:52px;height:52px;border-radius:6px;background:var(--park-ink);color:white;font-size:30px;font-weight:700;line-height:1}
+.park-title{display:block;font-size:clamp(20px,5.4vw,24px);line-height:1.32;font-weight:700}
+.park-detail{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}
+.park-actions{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:8px 0}
+.park-actions .help{flex:1}.park-actions button{flex:none;font-size:15px}
+#parkingSection{scroll-margin-top:16px}#personalParking{margin-top:16px;padding-top:12px;border-top:1px dashed var(--edge)}
+.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
+#entry,#review,#saved{scroll-margin-top:16px}
+#waiting{border-top:5px solid var(--red);padding:20px;position:relative}
+#waiting h2{color:var(--red);font-size:16px;margin:0 0 6px}
+#waiting time{display:block;font-size:clamp(19px,4.7vw,24px);font-weight:700;line-height:1.45}
+.countdown{margin:16px 0 12px;padding-top:12px;border-top:1px dashed #bcb0a2}
+.clock-face{display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:6px;margin-top:6px}
+.clock-face>span{display:flex;align-items:baseline;justify-content:center;gap:4px;background:#272125;color:white;border-radius:4px;padding:8px 3px}
+.clock-face b{font:700 clamp(23px,6.2vw,32px)/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums}.clock-face small{font-size:13px;color:#f3d59b}
+@media screen and (min-width:820px){
+  main{max-width:1080px;display:grid;grid-template-columns:minmax(300px,.85fr) minmax(0,1.15fr);align-items:start;gap:clamp(28px,4vw,55px);padding:40px 32px 72px}
+  .event-poster{position:sticky;top:20px}.poster-art{aspect-ratio:auto}.poster-art img{height:auto}.event-info{display:none}
+  .application>section:first-of-type,.application>#entry:not([hidden])>.park-jump:first-child{margin-top:0}
+  .application #review,.application #saved{margin-top:0}
+}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
+.error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+[hidden]{display:none!important}
+</style>
+<script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+</head>
+<body><main>
+<header class="event-poster"><div class="poster-bar">大会参加申込</div>
+<h1 class="visually">GRAND FES 2027 参加申し込み</h1>
+<div class="poster-art"><img src="/grand-fes/event-poster.jpg" width="990" height="1400" fetchpriority="high" alt="GRAND FES 2027 大会ポスター。スポットライトの中で宙返りする選手と金色の大会ロゴ。2027年1月31日、大宮体育館。"></div>
+<div class="event-info"><p><time datetime="2027-01-31"><span class="event-year">2027</span> 1.31</time><small>（日）</small></p><strong>大宮体育館</strong></div></header>
+<div class="application">
+<p id="status" class="status" role="status" aria-live="polite">受付状況を確認しています…</p>
+<section id="waiting" class="slip" aria-labelledby="openingTitle" hidden>
+<h2 id="openingTitle">申込受付開始</h2>
+<time id="opensAt" datetime="2026-12-20T12:00:00+09:00">12月20日（日）12:00（日本時間）</time>
+<div class="countdown"><span class="help">受付開始まで</span><span id="remaining" class="visually" role="timer" aria-live="off"></span>
+<div class="clock-face" aria-hidden="true"><span><b id="clockHours"></b><small>時間</small></span><span><b id="clockMinutes"></b><small>分</small></span><span><b id="clockSeconds"></b><small>秒</small></span></div></div>
+<p class="help">時間になると、自動で申込画面に切り替わります。</p></section>
+<button id="reload" type="button" class="secondary" hidden>申込状況を確認する</button>
+<form id="entry" hidden>
+<a class="park-state park-jump" id="parkingJump" href="#parkingSection"></a>
+<section><h2>参加するお子さま</h2>
+<p class="help">兄弟・姉妹は一緒にお申し込みください。参加券は一人ずつ選べます。</p>
+<div class="pair gallery">
+<figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
+<figure><img src="/grand-fes/towel-festival.jpg" alt="B フェスティバル柄の公式タオル"><figcaption>B フェスティバル</figcaption></figure>
+</div><div id="children"></div><button type="button" id="add" class="secondary">＋ 兄弟・姉妹を追加</button></section>
+<fieldset id="extraTowels"><legend>タオルの追加購入（任意）</legend>
+<p class="help">タオル付き参加券には、選んだ柄のタオルが1枚付きます。</p>
+<p class="included-towels" id="includedTowels"></p>
+<p class="help" id="extraHelp">さらに購入したい枚数を柄ごとに入力してください。追加しない場合は、どちらも0枚のままでお進みください。</p>
+<div class="pair"><label class="field"><span>A アリーナ（枚）</span><input id="arena" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label>
+<label class="field"><span>B フェスティバル（枚）</span><input id="festival" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label></div></fieldset>
+<fieldset id="parkingSection"><legend>会場の駐車場</legend>
+<div id="parkingBoard" class="park-state park-panel" role="status" aria-live="polite">
+<span id="parkingSign" class="park-sign" aria-hidden="true"></span>
+<div><strong class="park-title" id="parkingTitle"></strong><span class="park-detail" id="parkingDetail"></span></div>
+</div>
+<div class="park-actions"><p class="help" id="parkingHelp"></p><button type="button" id="parkingUpdate">空きを更新</button></div>
+<p class="help error" id="parkingError" role="status" hidden></p>
+<label class="choice"><input id="parking" type="checkbox"><span id="parkingLabel">駐車場を希望する（1家庭1台）</span></label>
+<p class="help">駐車券は1家庭につき1台分です。ご家族でまとめてお申し込みください。入庫には駐車券の提示が必要です。</p></fieldset>
+<section class="slip"><h2>ご家族の申込枚数</h2><p id="quantity" aria-live="polite"></p></section>
+<div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
+</form>
+<section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
+<p class="help">「この内容で申し込む」を押すと、会場の公式LINEに申込確認メッセージを送ります。受付が完了すると、同じトークに控えが届きます。</p>
+<div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
+<section id="saved" hidden><h2>お申し込みを受け付けました</h2>
+<div class="slip"><pre id="receipt"></pre><div id="personalParking"><p class="help">駐車場</p><strong id="personalResult"></strong><p id="parkingNote" class="help" hidden></p></div></div>
+<p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>控えをもう一度リクエストする</button>
+<p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
+</div></main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
+let settings, pending, savedReceipt;
+let countdownTimer, loading = false;
+function status(message, error=false) {
+  el('status').textContent = message;
+  el('status').classList.toggle('error', error);
+  el('status').hidden = !message;
+}
+async function api(action, order) {
+  const result = await fetch('/api/grand-fes/' + action, {
+    method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
+    body:JSON.stringify({idToken:liff.getIDToken(), order}), signal:AbortSignal.timeout(60000)
+  });
+  const data = await result.json();
+  if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
+  return data;
+}
+async function serverTime() {
+  const response = await fetch('/api/grand-fes/time', {cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error('clock');
+  const {now} = await response.json();
+  if (!Number.isFinite(now)) throw new Error('clock');
+  return now;
+}
+function showCountdown(opensAt, now) {
+  const deadline = performance.now() + opensAt - now;
+  el('entry').hidden = el('review').hidden = el('saved').hidden = true;
+  el('waiting').hidden = false;
+  status('');
+  function tick() {
+    const ms = deadline - performance.now();
+    if (ms <= 0) { countdownTimer = setTimeout(load,0); return; }
+    const seconds = Math.ceil(ms / 1000);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    el('remaining').textContent = 'あと ' + hours + '時間 ' + String(minutes).padStart(2,'0') +
+      '分 ' + String(seconds % 60).padStart(2,'0') + '秒';
+    el('clockHours').textContent = hours;
+    el('clockMinutes').textContent = String(minutes).padStart(2,'0');
+    el('clockSeconds').textContent = String(seconds % 60).padStart(2,'0');
+    countdownTimer = setTimeout(tick, Math.ceil(ms - (seconds - 1) * 1000));
+  }
+  tick();
+}
+function friendly(error) {
+  const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
+    fes_chat:'会場の公式LINEの個別トークに届いたリンクから開き、LINEのメッセージ送信を許可してください。',
+    fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、同じリンクから受付状況を確認し、もう一度お申し込みください。',
+    fes_kana:'お子さまのフリガナをカタカナで入力してください。',
+    fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
+    fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
+    invalid_line_identity:'LINEの認証期限が切れました。申込リンクを開き直してください。'};
+  return messages[error.message] || '通信を確認できませんでした。同じLINEから申込状況をもう一度確認してください。';
+}
+function normalizeKana(value) {
+  return value.normalize('NFKC').trim().replace(/[ぁ-ゖゝゞ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
+}
+function addChild() {
+  const box = document.createElement('div');
+  box.className = 'child';
+  box.innerHTML = '<div class="top"><h3></h3><button class="remove" type="button">削除</button></div>'+
+    '<label class="field"><span>氏名（フルネーム）</span><input name="child" maxlength="60" required></label>'+
+    '<label class="field"><span>フリガナ（カタカナ）</span><input name="kana" maxlength="120" placeholder="例：ヤマダ タロウ" required></label>'+
+    '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
+    '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
+    '<label class="choice other-school" hidden><input type="checkbox" name="otherSchool">この子は別の小学校で練習している</label>'+
+    '<label class="field" hidden><span>通常練習で使用している小学校名</span><input name="childSchool" maxlength="80" placeholder="小学校名を入力" disabled></label>'+
+    '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
+  const kana = box.querySelector('[name=kana]');
+  kana.oninput = () => {
+    const value = normalizeKana(kana.value);
+    const valid = value.length <= 120 && /^[ァ-ヺㇰ-ㇿヽヾー・ ]+$/.test(value) && /[ァ-ヺㇰ-ㇿ]/.test(value);
+    kana.setCustomValidity(kana.value && !valid ? friendly(new Error('fes_kana')) : '');
+  };
+  kana.onblur = () => { kana.value = normalizeKana(kana.value); kana.oninput(); };
+  const grade = box.querySelector('[name=grade]');
+  grade.add(new Option('学年を選ぶ',''));
+  settings.grades.forEach(value => grade.add(new Option(value,value)));
+  const ticket = box.querySelector('[name=ticket]');
+  ticket.add(new Option('参加券を選ぶ',''));
+  Object.entries(labels).forEach(([id,label]) => ticket.add(new Option(label,id)));
+  box.querySelector('button').onclick = () => removeChild(box);
+  el('children').append(box);
+  refresh();
+  return box;
+}
+function removeChild(box) {
+  const list = el('children');
+  if (box === list.firstElementChild && box.nextElementSibling) {
+    const common = el('school').value;
+    const [next, ...others] = Array.from(list.children).slice(1);
+    const nextSchool = next.querySelector('[name=childSchool]');
+    if (!next.querySelector('[name=otherSchool]').checked) nextSchool.value = common;
+    next.querySelector('[name=otherSchool]').checked = false;
+    if (nextSchool.value !== common) {
+      others.forEach(sibling => {
+        const override = sibling.querySelector('[name=otherSchool]');
+        if (!override.checked) {
+          override.checked = true;
+          sibling.querySelector('[name=childSchool]').value = common;
+        }
+      });
+    }
+  }
+  box.remove();
+  refresh();
+}
+function order() {
+  const children = Array.from(el('children').children, box => ({
+    name:box.querySelector('[name=child]').value.trim(), kana:normalizeKana(box.querySelector('[name=kana]').value),
+    grade:box.querySelector('[name=grade]').value,
+    gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
+    school:box.querySelector('[name=otherSchool]').checked ? box.querySelector('[name=childSchool]').value.trim() : undefined,
+    ticket:box.querySelector('[name=ticket]').value
+  }));
+  return {school:el('school').value.trim(), children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
+    parking:el('parking').checked};
+}
+function childDescription(child, commonSchool) {
+  return child.name+'（'+child.kana+'）　'+child.grade+(child.gradeDetail ? '（'+child.gradeDetail+'）' : '')+
+    (child.school && child.school !== commonSchool ? '・'+child.school : '');
+}
+function quantityLines(o) {
+  const arena = o.children.filter(c => c.ticket === 'arena').length;
+  const festival = o.children.filter(c => c.ticket === 'festival').length;
+  const withTowel = arena + festival;
+  const without = o.children.filter(c => c.ticket === 'none').length;
+  const extra = o.extra.arena + o.extra.festival;
+  return ['参加券　計'+(withTowel+without)+'枚（タオル付き '+withTowel+'枚／タオルなし '+without+'枚）',
+    '参加券に付くタオル　'+withTowel+'枚（A '+arena+'枚／B '+festival+'枚）',
+    '追加購入のタオル　'+extra+'枚（A '+o.extra.arena+'枚／B '+o.extra.festival+'枚）',
+    '受取タオル　計'+(withTowel+extra)+'枚'];
+}
+function refresh() {
+  const boxes = Array.from(el('children').children);
+  boxes.forEach((b,i) => { b.querySelector('h3').textContent = 'お子さま ' + (i+1);
+    b.querySelector('.remove').hidden = boxes.length === 1;
+    const detail = b.querySelector('[name=gradeDetail]');
+    detail.parentElement.hidden = detail.disabled = b.querySelector('[name=grade]').value !== 'その他';
+    const different = b.querySelector('[name=otherSchool]').checked;
+    b.querySelector('.other-school').hidden = i === 0;
+    const field = b.querySelector('[name=childSchool]');
+    field.id = i === 0 ? 'school' : '';
+    field.required = i === 0 || different;
+    field.parentElement.hidden = field.disabled = !field.required;
+  });
+  el('add').hidden = boxes.length >= settings.maxChildren;
+  const o = order();
+  const includedA = o.children.filter(child => child.ticket === 'arena').length;
+  const includedB = o.children.filter(child => child.ticket === 'festival').length;
+  el('includedTowels').textContent = '参加券に含まれる分　A ' + includedA + '枚／B ' + includedB + '枚';
+  el('quantity').textContent = quantityLines(o).join('\n');
+}
+function renderParking(data) {
+  const availability = data.parkingAvailability;
+  const state = availability?.state || (data.parkingFull === true ? 'waiting' : data.parkingFull === false ? 'available' : 'unknown');
+  const open = state === 'available', full = state === 'full';
+  const remaining = availability?.remaining;
+  const counted = open && Number.isInteger(remaining) && remaining > 0;
+  const title = open ? '空きあり' : full ? '満車' : state === 'waiting' || state === 'priority' ? 'キャンセル待ち受付中' : '空き状況を確認中';
+  const tone = open ? 'open' : full ? 'full' : state === 'unknown' ? 'neutral' : 'waiting';
+  el('parkingBoard').dataset.tone = el('parkingJump').dataset.tone = tone;
+  el('parkingSign').textContent = open ? '空' : full ? '満' : state === 'unknown' ? 'P' : '待';
+  el('parkingTitle').textContent = title;
+  el('parkingDetail').textContent = counted ? '残り '+remaining+'台 ／ 全'+availability.capacity+'台' :
+    open ? '先着順で駐車場を受付中' : full ? '空き0台 ／ キャンセル待ち受付中' :
+    state === 'priority' ? '空いた枠は先にお待ちのご家庭へご案内します' :
+    state === 'waiting' ? '駐車場のご案内は順番待ちです' : '申込完了時に結果をお知らせします';
+  el('parkingJump').textContent = '駐車場　'+title+(counted ? '・残り'+remaining+'台' : full ? '・キャンセル待ち' : '');
+  el('parkingHelp').textContent = open ? '先着順・1家庭1台。空きは申込中にも変わります。' : '大会への参加は引き続き申し込めます。';
+  el('parkingLabel').textContent = open || state === 'unknown' ? '駐車場を希望する（1家庭1台）' : '駐車場のキャンセル待ちを希望する';
+  el('parkingError').hidden = true;
+}
+async function updateParking() {
+  const button = el('parkingUpdate');
+  button.disabled = true;
+  button.textContent = '更新中…';
+  try {
+    const data = await api('form');
+    if (el('entry').hidden) return;
+    if (data.receipt) { showReceipt(data); return; }
+    if (data.window.state !== 'open') { await load(); return; }
+    settings = data;
+    renderParking(data);
+  } catch (_) {
+    el('parkingError').textContent = '空き状況を更新できませんでした。前回取得した状況を表示しています。';
+    el('parkingError').hidden = false;
+  } finally { button.disabled = false; button.textContent = '空きを更新'; }
+}
+function showReceipt(data) {
+  pending = undefined;
+  el('entry').hidden = el('review').hidden = el('reload').hidden = true;
+  el('saved').hidden = false;
+  status(data.existing ? '受付済みの申込内容を表示しています。' : '');
+  const r = data.receipt;
+  savedReceipt = r;
+  el('personalResult').textContent = r.parkingLabel || r.parking;
+  el('parkingNote').hidden = !r.parkingNote;
+  el('parkingNote').textContent = r.parkingNote || '';
+  el('receipt').textContent = [r.event, '受付番号　'+r.id, r.school ? '通常練習で使用している小学校名　'+r.school : '', '', ...r.lines, '', ...quantityLines(r)].join('\n');
+  el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
+    '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
+  el('retry').hidden = data.delivery === 'accepted';
+  el('saved').scrollIntoView({block:'start'});
+}
+async function requestChatReceipt() {
+  if (!savedReceipt || el('retry').disabled) return;
+  el('retry').disabled = true;
+  try {
+    if (!liff.isInClient() || liff.getContext()?.type !== 'utou' ||
+        (await liff.permission.query('chat_message.write')).state !== 'granted') {
+      el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEの個別トークで同じリンクを開き、メッセージ送信を許可してください。';
+      return;
+    }
+    await liff.sendMessages([{type:'text',text:'GRAND FES 2027 申込控えを受け取る\n'+savedReceipt.id}]);
+    el('delivery').textContent = '控えの受け取りを依頼しました。公式LINEの個別トークに戻ってご確認ください。';
+  } catch (_) {
+    el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEから開き直すと、控えの受け取りを再試行できます。';
+  } finally { el('retry').disabled = false; }
+}
+async function load() {
+  if (loading) return;
+  loading = true;
+  clearTimeout(countdownTimer);
+  el('reload').hidden = true;
+  el('waiting').hidden = true;
+  status('受付状況を確認しています…');
+  try {
+    const now = await serverTime();
+    const opensAt = Date.parse(el('opensAt').dateTime);
+    if (now < opensAt) { showCountdown(opensAt, now); return; }
+    status('LINEで申込状況を確認しています…');
+    if (!window.liff) throw new Error('sdk');
+    await liff.init({liffId:'__ACTIVITY_LIFF_ID__',withLoginOnExternalBrowser:true});
+    if (!liff.isLoggedIn()) { liff.login({redirectUri:location.href}); return; }
+    settings = await api('form');
+    if (settings.receipt) { showReceipt(settings); return; }
+    if (settings.window.state === 'before' && Number.isFinite(settings.window.now) &&
+        Date.parse(settings.window.opensAt) > settings.window.now) {
+      showCountdown(Date.parse(settings.window.opensAt), settings.window.now);
+      return;
+    }
+    if (settings.window.state !== 'open') {
+      el('review').hidden = el('entry').hidden = true;
+      status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
+      return;
+    }
+    if (!await canSendToChat()) throw new Error('fes_chat');
+    if (!el('children').childElementCount) addChild();
+    renderParking(settings);
+    el('entry').hidden = false; el('review').hidden = true; status('');
+  } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
+  finally { loading=false; }
+}
+el('entry').oninput = () => { if (el('status').classList.contains('error')) status(''); refresh(); };
+el('entry').onchange = refresh;
+el('add').onclick = () => addChild().querySelector('input').focus();
+el('entry').onsubmit = event => {
+  event.preventDefault();
+  const o = order();
+  if (!o.school || o.children.some(c => !c.name || c.school === '')) { status(friendly(new Error('fes_input')),true); return; }
+  const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]);
+  el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'',...quantityLines(o),'',
+    '駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
+  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
+};
+el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
+async function canSendToChat() {
+  return liff.isInClient() && liff.getContext()?.type === 'utou' &&
+    (await liff.permission.query('chat_message.write')).state === 'granted';
+}
+async function submitInChat() {
+  if (!await canSendToChat()) throw new Error('fes_chat');
+  const draft = await api('submit', pending);
+  if (draft.receipt) return draft;
+  if (!/^[a-f0-9]{32}$/.test(draft.confirmationCode || '')) throw new Error('fes_unavailable');
+  await liff.sendMessages([{type:'text', text:'GRAND FES 2027 申込を送信します\n照合番号 '+draft.confirmationCode}]);
+  status('受付状況を確認しています。受付が完了すると、公式LINEのトークにも控えが届きます。');
+  for (const delay of [2000, 3000, 5000, 8000, 12000]) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+    try { return await api('receipt'); }
+    catch (error) { if (!['fes_no_receipt','fes_unavailable','fes_busy'].includes(error.message)) throw error; }
+  }
+  throw new Error('fes_check_chat');
+}
+el('confirm').onclick = async () => {
+  el('confirm').disabled = el('edit').disabled = true; el('confirm').textContent='受付中…';
+  try {
+    const data = await submitInChat();
+    showReceipt(data);
+  }
+  catch(error) { status(friendly(error),true); el('reload').hidden=false; }
+  finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
+};
+el('retry').onclick = requestChatReceipt;
+el('parkingUpdate').onclick = updateParking;
+el('reload').onclick=load;
+window.addEventListener('DOMContentLoaded',load);
+document.addEventListener('visibilitychange',() => {
+  if (!document.hidden && !el('waiting').hidden) load();
+});
+window.addEventListener('pageshow',event => {
+  if (event.persisted && !el('waiting').hidden) load();
+});
+</script></body></html>
