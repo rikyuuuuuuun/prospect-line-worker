@@ -36,7 +36,6 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <form id="entry" hidden>
 <section><h2>参加するお子さま</h2>
 <p class="help">兄弟・姉妹は一緒にお申し込みください。参加券は一人ずつ選べます。</p>
-<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" required placeholder="小学校名を入力"></label>
 <div class="pair gallery">
 <figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
 <figure><img src="/grand-fes/towel-festival.jpg" alt="B フェスティバル柄の公式タオル"><figcaption>B フェスティバル</figcaption></figure>
@@ -92,7 +91,7 @@ function addChild() {
     '<label class="field"><span>氏名（フルネーム）</span><input name="child" maxlength="60" required></label>'+
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
     '<label class="choice other-school" hidden><input type="checkbox" name="otherSchool">この子は別の小学校で練習している</label>'+
-    '<label class="field" hidden><span>この子が通常練習で使用している小学校名</span><input name="childSchool" maxlength="80" disabled></label>'+
+    '<label class="field" hidden><span>通常練習で使用している小学校名</span><input name="childSchool" maxlength="80" placeholder="小学校名を入力" disabled></label>'+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
   const grade = box.querySelector('[name=grade]');
   grade.add(new Option('学年を選ぶ',''));
@@ -100,10 +99,31 @@ function addChild() {
   const ticket = box.querySelector('[name=ticket]');
   ticket.add(new Option('参加券を選ぶ',''));
   Object.entries(labels).forEach(([id,label]) => ticket.add(new Option(label + '　' + yen(id === 'none' ? settings.prices.ticket : settings.prices.towelTicket),id)));
-  box.querySelector('button').onclick = () => { box.remove(); refresh(); };
+  box.querySelector('button').onclick = () => removeChild(box);
   el('children').append(box);
   refresh();
   return box;
+}
+function removeChild(box) {
+  const list = el('children');
+  if (box === list.firstElementChild && box.nextElementSibling) {
+    const common = el('school').value;
+    const [next, ...others] = Array.from(list.children).slice(1);
+    const nextSchool = next.querySelector('[name=childSchool]');
+    if (!next.querySelector('[name=otherSchool]').checked) nextSchool.value = common;
+    next.querySelector('[name=otherSchool]').checked = false;
+    if (nextSchool.value !== common) {
+      others.forEach(sibling => {
+        const override = sibling.querySelector('[name=otherSchool]');
+        if (!override.checked) {
+          override.checked = true;
+          sibling.querySelector('[name=childSchool]').value = common;
+        }
+      });
+    }
+  }
+  box.remove();
+  refresh();
 }
 function order() {
   const children = Array.from(el('children').children, box => ({
@@ -126,10 +146,11 @@ function refresh() {
   boxes.forEach((b,i) => { b.querySelector('h3').textContent = 'お子さま ' + (i+1);
     b.querySelector('.remove').hidden = boxes.length === 1;
     const different = b.querySelector('[name=otherSchool]').checked;
-    b.querySelector('.other-school').hidden = i === 0 && !different;
+    b.querySelector('.other-school').hidden = i === 0;
     const field = b.querySelector('[name=childSchool]');
-    field.parentElement.hidden = field.disabled = !different;
-    field.required = different;
+    field.id = i === 0 ? 'school' : '';
+    field.required = i === 0 || different;
+    field.parentElement.hidden = field.disabled = !field.required;
   });
   el('add').hidden = boxes.length >= settings.maxChildren;
   const o = order(), t = totals(o);
