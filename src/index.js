@@ -760,7 +760,7 @@ async function handleGrandFes_(request, env, action) {
     if (result?.ok === true && (action === 'form' ? result.window?.state : result.receipt?.id)) {
       return json_(result, 200);
     }
-    const known = { fes_input: 400, fes_duplicate_child: 400, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
+    const known = { fes_input: 400, fes_kana: 400, fes_duplicate_child: 400, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
     const status = known[result?.message];
     return json_({ ok: false, message: status ? result.message : 'fes_unavailable' }, status || 503);
   } catch (error) {

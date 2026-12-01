@@ -153,19 +153,32 @@ function showCountdown(opensAt, now) {
 }
 function friendly(error) {
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
+    fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
     invalid_line_identity:'LINEの認証期限が切れました。申込リンクを開き直してください。'};
   return messages[error.message] || '通信を確認できませんでした。同じLINEから申込状況をもう一度確認してください。';
+}
+function normalizeKana(value) {
+  return value.normalize('NFKC').trim().replace(/[ぁ-ゖゝゞ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
 }
 function addChild() {
   const box = document.createElement('div');
   box.className = 'child';
   box.innerHTML = '<div class="top"><h3></h3><button class="remove" type="button">削除</button></div>'+
     '<label class="field"><span>氏名（フルネーム）</span><input name="child" maxlength="60" required></label>'+
+    '<label class="field"><span>フリガナ（カタカナ）</span><input name="kana" maxlength="120" placeholder="例：ヤマダ タロウ" required></label>'+
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
+    '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
     '<label class="choice other-school" hidden><input type="checkbox" name="otherSchool">この子は別の小学校で練習している</label>'+
     '<label class="field" hidden><span>通常練習で使用している小学校名</span><input name="childSchool" maxlength="80" placeholder="小学校名を入力" disabled></label>'+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
+  const kana = box.querySelector('[name=kana]');
+  kana.oninput = () => {
+    const value = normalizeKana(kana.value);
+    const valid = value.length <= 120 && /^[ァ-ヺㇰ-ㇿヽヾー・ ]+$/.test(value) && /[ァ-ヺㇰ-ㇿ]/.test(value);
+    kana.setCustomValidity(kana.value && !valid ? friendly(new Error('fes_kana')) : '');
+  };
+  kana.onblur = () => { kana.value = normalizeKana(kana.value); kana.oninput(); };
   const grade = box.querySelector('[name=grade]');
   grade.add(new Option('学年を選ぶ',''));
   settings.grades.forEach(value => grade.add(new Option(value,value)));
@@ -200,12 +213,18 @@ function removeChild(box) {
 }
 function order() {
   const children = Array.from(el('children').children, box => ({
-    name:box.querySelector('[name=child]').value.trim(), grade:box.querySelector('[name=grade]').value,
+    name:box.querySelector('[name=child]').value.trim(), kana:normalizeKana(box.querySelector('[name=kana]').value),
+    grade:box.querySelector('[name=grade]').value,
+    gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     school:box.querySelector('[name=otherSchool]').checked ? box.querySelector('[name=childSchool]').value.trim() : undefined,
     ticket:box.querySelector('[name=ticket]').value
   }));
   return {school:el('school').value.trim(), children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
     parking:el('parking').checked};
+}
+function childDescription(child, commonSchool) {
+  return child.name+'（'+child.kana+'）　'+child.grade+(child.gradeDetail ? '（'+child.gradeDetail+'）' : '')+
+    (child.school && child.school !== commonSchool ? '・'+child.school : '');
 }
 function totals(o) {
   const withTowel = o.children.filter(c => c.ticket === 'arena' || c.ticket === 'festival').length;
@@ -218,6 +237,8 @@ function refresh() {
   const boxes = Array.from(el('children').children);
   boxes.forEach((b,i) => { b.querySelector('h3').textContent = 'お子さま ' + (i+1);
     b.querySelector('.remove').hidden = boxes.length === 1;
+    const detail = b.querySelector('[name=gradeDetail]');
+    detail.parentElement.hidden = detail.disabled = b.querySelector('[name=grade]').value !== 'その他';
     const different = b.querySelector('[name=otherSchool]').checked;
     b.querySelector('.other-school').hidden = i === 0;
     const field = b.querySelector('[name=childSchool]');
@@ -376,7 +397,7 @@ el('entry').onsubmit = event => {
   event.preventDefault();
   const o = order(), t = totals(o);
   if (!o.school || o.children.some(c => !c.name || c.school === '')) { status(friendly(new Error('fes_input')),true); return; }
-  const lines = o.children.map(c => c.name+'（'+c.grade+(c.school && c.school !== o.school ? '・'+c.school : '')+'）\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
+  const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
   el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加購入分　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚（'+yen(t.extra * settings.prices.extra)+'）',
     '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); window.scrollTo(0,0);
