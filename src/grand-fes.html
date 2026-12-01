@@ -36,6 +36,16 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .park-actions{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:8px 0}
 .park-actions .help{flex:1}.park-actions button{flex:none;font-size:15px}
 #parkingSection{scroll-margin-top:16px}#personalParking{margin-bottom:12px}
+#parkingPass{margin:14px 0 20px}#parkingPass img{display:block;width:100%;height:auto;margin:8px 0}
+#parkingPass .actions{grid-template-columns:1fr 1fr;margin:10px 0}
+#savePass{display:grid;place-items:center;border:1px solid #a8a598;border-radius:6px;color:var(--ink);background:var(--paper);text-decoration:none}
+@media print{
+  @page{size:A4 landscape;margin:12mm}
+  body.has-pass,body.has-pass main{margin:0;padding:0;background:white;max-width:none}
+  body.has-pass main>:not(#saved),body.has-pass #saved>:not(#parkingPass),body.has-pass #parkingPass>:not(img){display:none!important}
+  body.has-pass #saved,body.has-pass #parkingPass,body.has-pass #parkingPass img{margin:0;padding:0}
+  body.has-pass #parkingPass img{width:100%;max-height:180mm;object-fit:contain;break-inside:avoid}
+}
 .total output{font-size:25px;font-weight:700}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
 #waiting time{display:block;font-size:20px;margin-bottom:16px}
 #remaining{display:block;font-variant-numeric:tabular-nums;font-size:clamp(18px,5.4vw,25px);font-weight:650}
@@ -76,7 +86,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="park-actions"><p class="help" id="parkingHelp"></p><button type="button" id="parkingUpdate">空きを更新</button></div>
 <p class="help error" id="parkingError" role="status" hidden></p>
 <label class="choice"><input id="parking" type="checkbox"><span id="parkingLabel">駐車場を希望する（1家庭1台）</span></label>
-<label class="field" id="phoneField" hidden><span>ご家庭の代表電話番号</span><input id="phone" type="tel" autocomplete="tel" maxlength="20" aria-describedby="phoneHint"><small id="phoneHint" class="help">同じご家庭で駐車場を二重に確保しないために使います。</small></label></fieldset>
+<p class="help">駐車券は1家庭につき1台分です。ご家族でまとめてお申し込みください。入庫には駐車券の提示が必要です。</p></fieldset>
 <section class="slip money"><h2>ご家族の合計</h2><p id="quantity"></p>
 <div class="row total"><span>申込金額</span><output id="total" aria-live="polite"></output></div></section>
 <div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
@@ -87,6 +97,11 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <section id="saved" hidden><h2>お申し込みを受け付けました</h2>
 <div id="personalParking" class="park-state park-panel"><span class="park-sign" id="personalSign" aria-hidden="true"></span>
 <div><span>ご家庭の駐車場</span><strong class="park-title" id="personalResult"></strong></div></div>
+<div id="parkingPass" hidden><h3>ダッシュボード用の駐車券</h3>
+<img id="passImage" alt="駐車券">
+<p class="help">印刷した駐車券を入庫時に係員にお見せください。駐車中は、外から番号が見えるようダッシュボードに置いてください。</p>
+<div class="actions"><button type="button" id="printPass">駐車券を印刷</button><a id="savePass" download>画像を保存</a></div>
+<p class="help">スマートフォンでは、画像を長押しして保存することもできます。</p></div>
 <div class="slip"><pre id="receipt"></pre></div>
 <p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>このトークで控えを受け取る</button>
 <p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
@@ -138,7 +153,6 @@ function showCountdown(opensAt, now) {
 }
 function friendly(error) {
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
-    fes_phone:'代表電話番号を市外局番から10桁または11桁で入力してください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
     invalid_line_identity:'LINEの認証期限が切れました。申込リンクを開き直してください。'};
   return messages[error.message] || '通信を確認できませんでした。同じLINEから申込状況をもう一度確認してください。';
@@ -191,7 +205,7 @@ function order() {
     ticket:box.querySelector('[name=ticket]').value
   }));
   return {school:el('school').value.trim(), children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
-    parking:el('parking').checked, familyPhone:el('parking').checked ? el('phone').value : ''};
+    parking:el('parking').checked};
 }
 function totals(o) {
   const withTowel = o.children.filter(c => c.ticket === 'arena' || c.ticket === 'festival').length;
@@ -213,7 +227,6 @@ function refresh() {
   });
   el('add').hidden = boxes.length >= settings.maxChildren;
   const o = order(), t = totals(o);
-  el('phoneField').hidden = !o.parking; el('phone').required = o.parking;
   const includedA = o.children.filter(child => child.ticket === 'arena').length;
   el('includedTowels').textContent = '参加券に含まれる分　A ' + includedA + '枚／B ' + (t.withTowel - includedA) + '枚';
   el('quantity').textContent = '受取タオル　計' + t.towels + '枚（参加券 ' + t.withTowel + '枚 ＋ 追加購入 ' + t.extra + '枚）';
@@ -255,6 +268,38 @@ async function updateParking() {
     el('parkingError').hidden = false;
   } finally { button.disabled = false; button.textContent = '空きを更新'; }
 }
+function renderParkingPass(receipt) {
+  const number = receipt.parking === '確保' && receipt.parkingPass;
+  el('parkingPass').hidden = !number;
+  document.body.classList.toggle('has-pass', Boolean(number));
+  const image = el('passImage'), save = el('savePass');
+  if (!number) {
+    image.removeAttribute('src'); save.removeAttribute('href');
+    return;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = 1680; canvas.height = 1000;
+  const g = canvas.getContext('2d'), ink = '#172521';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 1680, 1000);
+  g.strokeStyle = ink; g.lineWidth = 10; g.strokeRect(14, 14, 1652, 972);
+  g.fillStyle = ink; g.fillRect(14, 14, 1652, 155);
+  const line = (text, x, y, size, weight, color = ink) => {
+    g.fillStyle = color; g.font = weight+' '+size+'px system-ui, sans-serif'; g.fillText(text,x,y);
+  };
+  line('GRAND FES 2027',72,119,76,800,'#fff');
+  g.textAlign = 'right';
+  line(receipt.passSample ? '見本・入庫不可' : '1台限り',1608,113,53,700,'#fff');
+  g.textAlign = 'left';
+  line('駐車券',66,425,205,800);
+  line(receipt.event,76,530,55,600);
+  g.fillRect(76,584,1528,5);
+  line('駐車券番号',76,674,46,600);
+  line(number,70,808,104,750);
+  line('入庫時に提示し、駐車中はダッシュボードに掲示してください。',76,918,42,550);
+  image.src = canvas.toDataURL('image/png');
+  image.alt = (receipt.passSample ? '見本・入庫不可。' : '')+'駐車券　'+receipt.event+'　券番号 '+number+'　1台分';
+  save.href = image.src; save.download = 'GRAND-FES-駐車券-'+number+'.png';
+}
 function showReceipt(data) {
   pending = undefined;
   el('entry').hidden = el('review').hidden = el('reload').hidden = true;
@@ -266,6 +311,7 @@ function showReceipt(data) {
   el('personalParking').dataset.tone = reserved ? 'open' : waiting ? 'waiting' : 'neutral';
   el('personalSign').textContent = reserved ? '✓' : waiting ? '待' : 'P';
   el('personalResult').textContent = r.parkingLabel || r.parking;
+  renderParkingPass(r);
   el('receipt').textContent = [r.event, '受付番号　'+r.id, r.school ? '通常練習で使用している小学校名　'+r.school : '', '', ...r.lines, '',
     '追加購入分　A '+r.extra.arena+'枚／B '+r.extra.festival+'枚（'+yen((r.extra.arena+r.extra.festival)*r.extraPrice)+'）',
     '受取タオル　計'+r.totalTowels+'枚','申込合計　'+yen(r.total)].join('\n');
@@ -330,9 +376,6 @@ el('entry').onsubmit = event => {
   event.preventDefault();
   const o = order(), t = totals(o);
   if (!o.school || o.children.some(c => !c.name || c.school === '')) { status(friendly(new Error('fes_input')),true); return; }
-  if (o.parking && !/^0\d{9,10}$/.test(o.familyPhone.normalize('NFKC').replace(/[\s()-]/g,''))) {
-    status(friendly(new Error('fes_phone')),true); el('phone').focus(); return;
-  }
   const lines = o.children.map(c => c.name+'（'+c.grade+(c.school && c.school !== o.school ? '・'+c.school : '')+'）\n　'+labels[c.ticket]+'　'+yen(c.ticket==='none'?settings.prices.ticket:settings.prices.towelTicket));
   el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'','追加購入分　A '+o.extra.arena+'枚／B '+o.extra.festival+'枚（'+yen(t.extra * settings.prices.extra)+'）',
     '受取タオル　計'+t.towels+'枚','申込合計　'+yen(t.total),'駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
@@ -350,6 +393,7 @@ el('confirm').onclick = async () => {
   finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
 };
 el('retry').onclick = requestChatReceipt;
+el('printPass').onclick = () => { if (!el('parkingPass').hidden) window.print(); };
 el('parkingUpdate').onclick = updateParking;
 el('reload').onclick=load;
 window.addEventListener('DOMContentLoaded',load);
