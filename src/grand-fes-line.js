@@ -17,14 +17,14 @@ export async function handleVenueLine(action, body, env, routes, forward) {
   const auth = await fetch('https://api.line.me/oauth2/v3/token', {
     method:'POST', headers:{'content-type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({grant_type:'client_credentials',client_id:channel,client_secret:secret}),
-    redirect:'error', signal:AbortSignal.timeout(10000),
+    redirect:'manual', signal:AbortSignal.timeout(10000),
   });
   if (!auth.ok) return {ok:false,state:'credentials'};
   const {access_token:token} = await auth.json();
   if (!token) return {ok:false,state:'credentials'};
   const headers = {Authorization:'Bearer '+token};
   if (action === 'status') {
-    const res = await fetch('https://api.line.me/v2/bot/channel/webhook/endpoint',{headers,redirect:'error',signal:AbortSignal.timeout(10000)});
+    const res = await fetch('https://api.line.me/v2/bot/channel/webhook/endpoint',{headers,redirect:'manual',signal:AbortSignal.timeout(10000)});
     if (!res.ok) return {ok:false,state:'webhook'};
     const settings = await res.json();
     const ready = settings.active === true && settings.endpoint ===
@@ -34,7 +34,7 @@ export async function handleVenueLine(action, body, env, routes, forward) {
   const sent = await fetch('https://api.line.me/v2/bot/message/push', {
     method:'POST',headers:{...headers,'Content-Type':'application/json','X-Line-Retry-Key':receipt.retryKey},
     body:JSON.stringify({to:receipt.to,messages:[{type:'text',text:receipt.text}]}),
-    redirect:'error',signal:AbortSignal.timeout(10000),
+    redirect:'manual',signal:AbortSignal.timeout(10000),
   });
   return {ok:sent.status === 200 || (sent.status === 409 && sent.headers.has('x-line-accepted-request-id'))};
 }
