@@ -8,6 +8,19 @@ const request = (path, body) => worker.fetch(new Request(origin+path, body ? {
 } : undefined), env, {});
 afterEach(() => vi.restoreAllMocks());
 
+it('受付前にLINEログインも台帳アクセスも使わず現在時刻だけを返す', async () => {
+  const upstream = vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected upstream request'));
+  const start = Date.now();
+  const response = await request('/api/grand-fes/time');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const time = await response.json();
+  expect(Object.keys(time)).toEqual(['now']);
+  expect(time.now).toBeGreaterThanOrEqual(start);
+  expect(time.now).toBeLessThanOrEqual(Date.now());
+  expect(upstream).not.toHaveBeenCalled();
+});
+
 it.each(['/apply?activity=grand-fes-2027','/apply?liff.state=%2F%3Factivity%3Dgrand-fes-2027'])(
   '配布リンクとLIFF初回リダイレクトで大会画面を表示 %s', async path => {
     const response = await request(path);

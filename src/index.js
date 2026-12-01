@@ -150,6 +150,9 @@ export default {
       return html_(buildActivityApplicationHtml_(ACTIVITY_LIFF_ID));
     }
 
+    if (request.method === 'GET' && path === 'api/grand-fes/time') {
+      return json_({ now: Date.now() }, 200);
+    }
     if (request.method === 'POST' && ['form', 'submit', 'receipt'].some(action => path === 'api/grand-fes/' + action)) {
       return handleGrandFes_(request, env, path.split('/').pop());
     }

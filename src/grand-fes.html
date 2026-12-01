@@ -23,6 +23,8 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
 .help{font-size:15px}.money{font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--edge);margin-top:12px;padding-top:12px}
 .total output{font-size:25px;font-weight:700}.slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
+#waiting time{display:block;font-size:20px;margin-bottom:16px}
+#remaining{display:block;font-variant-numeric:tabular-nums;font-size:clamp(18px,5.4vw,25px);font-weight:650}
 pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
 .error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 [hidden]{display:none!important}
@@ -31,7 +33,12 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 </head>
 <body><main>
 <header><h1>GRAND FES 2027</h1><p>参加申し込み｜1月31日（日） 大宮体育館</p></header>
-<p id="status" class="status" role="status" aria-live="polite">LINEで申込状況を確認しています…</p>
+<p id="status" class="status" role="status" aria-live="polite">受付状況を確認しています…</p>
+<section id="waiting" class="slip" aria-labelledby="openingTitle" hidden>
+<h2 id="openingTitle">申込受付開始</h2>
+<time id="opensAt" datetime="2026-12-20T12:00:00+09:00">12月20日（日）12:00（日本時間）</time>
+<span class="help">受付開始まで</span><span id="remaining" role="timer" aria-live="off"></span>
+<p class="help">時間になると、自動で申込画面に切り替わります。</p></section>
 <button id="reload" type="button" class="secondary" hidden>申込状況を確認する</button>
 <form id="entry" hidden>
 <section><h2>参加するお子さま</h2>
@@ -63,6 +70,7 @@ const el = id => document.getElementById(id);
 const yen = n => n.toLocaleString('ja-JP') + '円';
 const labels = {none:'タオルなし',arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル'};
 let settings, pending, savedReceipt;
+let countdownTimer, loading = false;
 function status(message, error=false) {
   el('status').textContent = message;
   el('status').classList.toggle('error', error);
@@ -76,6 +84,30 @@ async function api(action, order) {
   const data = await result.json();
   if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
   return data;
+}
+async function serverTime() {
+  const response = await fetch('/api/grand-fes/time', {cache:'no-store',signal:AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error('clock');
+  const {now} = await response.json();
+  if (!Number.isFinite(now)) throw new Error('clock');
+  return now;
+}
+function showCountdown(opensAt, now) {
+  const deadline = performance.now() + opensAt - now;
+  el('entry').hidden = el('review').hidden = el('saved').hidden = true;
+  el('waiting').hidden = false;
+  status('');
+  function tick() {
+    const ms = deadline - performance.now();
+    if (ms <= 0) { countdownTimer = setTimeout(load,0); return; }
+    const seconds = Math.ceil(ms / 1000);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    el('remaining').textContent = 'あと ' + hours + '時間 ' + String(minutes).padStart(2,'0') +
+      '分 ' + String(seconds % 60).padStart(2,'0') + '秒';
+    countdownTimer = setTimeout(tick, Math.ceil(ms - (seconds - 1) * 1000));
+  }
+  tick();
 }
 function friendly(error) {
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
@@ -189,14 +221,27 @@ async function requestChatReceipt() {
   } finally { el('retry').disabled = false; }
 }
 async function load() {
+  if (loading) return;
+  loading = true;
+  clearTimeout(countdownTimer);
   el('reload').hidden = true;
-  status('LINEで申込状況を確認しています…');
+  el('waiting').hidden = true;
+  status('受付状況を確認しています…');
   try {
+    const now = await serverTime();
+    const opensAt = Date.parse(el('opensAt').dateTime);
+    if (now < opensAt) { showCountdown(opensAt, now); return; }
+    status('LINEで申込状況を確認しています…');
     if (!window.liff) throw new Error('sdk');
     await liff.init({liffId:'__ACTIVITY_LIFF_ID__',withLoginOnExternalBrowser:true});
     if (!liff.isLoggedIn()) { liff.login({redirectUri:location.href}); return; }
     settings = await api('form');
     if (settings.receipt) { showReceipt(settings); return; }
+    if (settings.window.state === 'before' && Number.isFinite(settings.window.now) &&
+        Date.parse(settings.window.opensAt) > settings.window.now) {
+      showCountdown(Date.parse(settings.window.opensAt), settings.window.now);
+      return;
+    }
     if (settings.window.state !== 'open') {
       el('review').hidden = el('entry').hidden = true;
       status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
@@ -209,6 +254,7 @@ async function load() {
     el('extraHelp').textContent = '1枚'+yen(settings.prices.extra)+'。参加券に付く分はここに含めません。';
     el('entry').hidden = false; el('review').hidden = true; status('');
   } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
+  finally { loading=false; }
 }
 el('entry').oninput = () => { if (el('status').classList.contains('error')) status(''); refresh(); };
 el('entry').onchange = refresh;
@@ -239,4 +285,10 @@ el('confirm').onclick = async () => {
 el('retry').onclick = requestChatReceipt;
 el('reload').onclick=load;
 window.addEventListener('DOMContentLoaded',load);
+document.addEventListener('visibilitychange',() => {
+  if (!document.hidden && !el('waiting').hidden) load();
+});
+window.addEventListener('pageshow',event => {
+  if (event.persisted && !el('waiting').hidden) load();
+});
 </script></body></html>
