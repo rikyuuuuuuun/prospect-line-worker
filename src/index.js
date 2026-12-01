@@ -772,6 +772,7 @@ async function handleGrandFes_(request, env, action) {
     const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
       ...(rehearsal ? {staffRehearsal:true} : {}),
+      ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
       order: action === 'submit' ? {
         school: order.school, children: order.children, extra: order.extra, parking: order.parking,
       } : undefined,
