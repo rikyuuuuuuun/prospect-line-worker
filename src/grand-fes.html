@@ -219,8 +219,8 @@ function addChild() {
     '<label class="field"><span>フリガナ（カタカナ）</span><input name="kana" maxlength="120" placeholder="例：ヤマダ タロウ" required></label>'+
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
     '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
-    '<label class="choice other-school" hidden><input type="checkbox" name="otherSchool">この子は別の小学校で練習している</label>'+
-    '<label class="field" hidden><span>通常練習で使用している小学校名</span><input name="childSchool" maxlength="80" placeholder="小学校名を入力" disabled></label>'+
+    (!el('children').childElementCount ?
+      '<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" placeholder="小学校名を入力" required></label>' : '')+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
   const kana = box.querySelector('[name=kana]');
   kana.oninput = () => {
@@ -243,20 +243,8 @@ function addChild() {
 function removeChild(box) {
   const list = el('children');
   if (box === list.firstElementChild && box.nextElementSibling) {
-    const common = el('school').value;
-    const [next, ...others] = Array.from(list.children).slice(1);
-    const nextSchool = next.querySelector('[name=childSchool]');
-    if (!next.querySelector('[name=otherSchool]').checked) nextSchool.value = common;
-    next.querySelector('[name=otherSchool]').checked = false;
-    if (nextSchool.value !== common) {
-      others.forEach(sibling => {
-        const override = sibling.querySelector('[name=otherSchool]');
-        if (!override.checked) {
-          override.checked = true;
-          sibling.querySelector('[name=childSchool]').value = common;
-        }
-      });
-    }
+    const nextTicket = box.nextElementSibling.querySelector('[name=ticket]').parentElement;
+    nextTicket.before(el('school').parentElement);
   }
   box.remove();
   refresh();
@@ -266,7 +254,6 @@ function order() {
     name:box.querySelector('[name=child]').value.trim(), kana:normalizeKana(box.querySelector('[name=kana]').value),
     grade:box.querySelector('[name=grade]').value,
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
-    school:source === 'outside' && box.querySelector('[name=otherSchool]').checked ? box.querySelector('[name=childSchool]').value.trim() : undefined,
     ticket:box.querySelector('[name=ticket]').value
   }));
   return {school:source === 'outside' ? el('school').value.trim() : '', ...(source === 'venue' ? {venueOnly:true} : {}),
@@ -294,13 +281,10 @@ function refresh() {
     b.querySelector('.remove').hidden = boxes.length === 1;
     const detail = b.querySelector('[name=gradeDetail]');
     detail.parentElement.hidden = detail.disabled = b.querySelector('[name=grade]').value !== 'その他';
-    const different = b.querySelector('[name=otherSchool]').checked;
-    b.querySelector('.other-school').hidden = i === 0 || source !== 'outside';
-    const field = b.querySelector('[name=childSchool]');
-    field.id = i === 0 ? 'school' : '';
-    field.required = source === 'outside' && (i === 0 || different);
-    field.parentElement.hidden = field.disabled = !field.required;
   });
+  const school = el('school');
+  school.required = source === 'outside';
+  school.parentElement.hidden = school.disabled = !school.required;
   el('add').hidden = boxes.length >= settings.maxChildren;
   const o = order();
   const includedA = o.children.filter(child => child.ticket === 'arena').length;
@@ -470,10 +454,11 @@ async function load() {
     if (settings.resumeDraft) {
       const draft = settings.resumeDraft;
       restoreInputs(draft.order);
-      if (privateChat || draft.order.venueOnly) {
+      const hadSeparateSchools = draft.order.children.some(c => c.school && c.school !== draft.order.school);
+      if (privateChat || draft.order.venueOnly || hadSeparateSchools) {
         el('entry').hidden=false; el('review').hidden=true;
         status(privateChat ? '前回の入力を表示しました。今回はどこからリンクを開いたか選んでください。' :
-          '公式LINEの外から開いています。練習で使用している小学校名を入力してください。'); return;
+          '今回の申込に使う練習先の小学校名をご確認ください。'); return;
       }
       showReview(draft.order, Promise.resolve({data:draft}), requestedAt+draft.remainingMs);
       status('前回の入力内容を表示しました。内容を確認して送信してください。');
@@ -490,7 +475,7 @@ el('entry').onsubmit = event => {
   event.preventDefault();
   const o = order();
   if (!source) { status('このリンクを開いた場所を選んでください。',true); el('fromVenue').focus(); return; }
-  if ((source === 'outside' && !o.school) || o.children.some(c => !c.name || c.school === '')) { status(friendly(new Error('fes_input')),true); return; }
+  if ((source === 'outside' && !o.school) || o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
   showReview(o, prepareDraft(o));
 };
 function prepareDraft(o) {
@@ -507,13 +492,12 @@ function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
 }
 function restoreInputs(o) {
   el('children').replaceChildren();
-  o.children.forEach((child,i)=>{
+  o.children.forEach(child=>{
     const box=addChild();
     for(const key of ['kana','grade','gradeDetail','ticket']) box.querySelector('[name='+key+']').value=child[key] || '';
     box.querySelector('[name=child]').value=child.name;
-    box.querySelector('[name=otherSchool]').checked=i>0 && Boolean(child.school) && child.school!==o.school;
-    box.querySelector('[name=childSchool]').value=child.school || o.school;
   });
+  el('school').value = o.school || '';
   el('arena').value=o.extra.arena; el('festival').value=o.extra.festival; el('parking').checked=o.parking; refresh();
 }
 el('edit').onclick = () => { draftRequest=undefined; el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
