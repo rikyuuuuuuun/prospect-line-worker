@@ -9,13 +9,13 @@ const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
 const input={school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
-function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted'}={}) {
+function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',form={}}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
   const draft=Promise.withResolvers(), delivered=Promise.withResolvers(), calls=[], messages=[];
   const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,
-    ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{})};
+    ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
   const liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:'fixture'}),
     getContext:()=>({type:context}),isInClient:()=>context!=='external',permission:{query:async()=>({state:permission})},
     sendMessages:async m=>{messages.push(m); if(failChat)throw Error('LINE unavailable');return delivered.promise;}};
@@ -85,4 +85,27 @@ test('受付済み画面は本人の公式LINEで使える受取キーワード�
   f.run('showAccepted('+JSON.stringify({receipt,delivery:'pending'})+')');
   assert.match(f.get('saved').textContent,/グランドフェステスト控え/);
   assert.equal(f.messages.length,0);
+});
+
+test('過去の控えから別のお子さまだけを申し込み、確定待ちの間は前の受付番号を流用しない',async()=>{
+  const receipt={id:'TEST-GF27-001',school:input.school,children:input.children,parking:'確保',parkingLabel:'1台確保',
+    sections:[{title:'参加券',value:'1枚',lines:['見本 花　タオル付き']}]};
+  const form={receipt,history:[receipt],delivery:'accepted'};
+  const f=fixture({context:'external',form});await f.run('load()');
+  assert.match(f.get('history').textContent,/見本 花.*受付番号 TEST-GF27-001/);
+  assert.equal(f.get('addOrder').hidden,false);await f.get('addOrder').onclick();
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);
+  assert.equal(f.get('children').querySelector('[name=child]').value,'');assert.equal(f.get('festival').value,'0');
+  assert.equal(f.get('parking').disabled,true);await f.get('parkingUpdate').onclick();
+  assert.equal(f.get('entry').hidden,false);f.get('backToHistory').onclick();
+  assert.equal(f.get('saved').hidden,false);await f.get('addOrder').onclick();
+  f.get('children').querySelector('[name=child]').value='見本 空';f.get('children').querySelector('[name=ticket]').value='none';
+  f.get('entry').onsubmit({preventDefault(){}});
+  const body=f.calls.at(-1)[1];assert.equal(body.additional,true);assert.equal(body.order.children.length,1);
+  assert.equal(body.order.children[0].name,'見本 空');
+  f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
+  await f.get('checkReceipt').onclick();assert.equal(f.calls.at(-1)[1].code,code);
+  assert.equal(f.get('submitted').hidden,false);assert.equal(f.get('saved').hidden,true);
+  const closed=fixture({form:{...form,window:{state:'closed'}}});await closed.run('load()');
+  assert.equal(closed.get('addOrder').hidden,true);assert.match(closed.get('history').textContent,/TEST-GF27-001/);
 });
