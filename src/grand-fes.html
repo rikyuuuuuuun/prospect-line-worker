@@ -53,6 +53,9 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 #parkingSection{scroll-margin-top:16px}
 .slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
 #entry,#review,#saved{scroll-margin-top:16px}
+#history details{margin-top:12px;border-top:1px solid #d7cec3}
+#history summary{cursor:pointer;padding:14px 0;overflow-wrap:anywhere;font-weight:700}
+#history p{white-space:pre-line;overflow-wrap:anywhere;margin:4px 0 14px}
 #waiting{border-top:5px solid var(--red);padding:20px;position:relative}
 #waiting h2{color:var(--red);font-size:16px;margin:0 0 6px}
 #waiting time{display:block;font-size:clamp(19px,4.7vw,24px);font-weight:700;line-height:1.45}
@@ -90,7 +93,8 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <form id="entry" hidden>
 <a class="park-state park-jump" id="parkingJump" href="#parkingSection"></a>
 <section><h2>参加するお子さま</h2>
-<p class="help">兄弟・姉妹は一緒にお申し込みください。参加券は一人ずつ選べます。</p>
+<p id="childrenHelp" class="help">兄弟・姉妹の参加券は一人ずつ選べます。後日、同じ申込リンクから別のお子さまを追加できます。</p>
+<button type="button" class="secondary" id="backToHistory" hidden>これまでの申込控えに戻る</button>
 <div class="pair gallery">
 <figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
 <figure><img src="/grand-fes/towel-festival.jpg" alt="B フェスティバル柄の公式タオル"><figcaption>B フェスティバル</figcaption></figure>
@@ -109,8 +113,8 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="park-actions"><p class="help" id="parkingHelp"></p><button type="button" id="parkingUpdate">空きを更新</button></div>
 <p class="help error" id="parkingError" role="status" hidden></p>
 <label class="choice"><input id="parking" type="checkbox"><span id="parkingLabel">駐車場を希望する（1家庭1台）</span></label>
-<p class="help">駐車券は1家庭につき1台分です。ご家族でまとめてお申し込みください。入庫には駐車券の提示が必要です。</p></fieldset>
-<section class="slip"><h2>ご家族の申込枚数</h2><p id="quantity" aria-live="polite"></p></section>
+<p class="help">駐車券は1家庭につき1台分です。入庫には駐車券の提示が必要です。</p></fieldset>
+<section class="slip"><h2>今回の申込枚数</h2><p id="quantity" aria-live="polite"></p></section>
 <p class="help">確認画面に進むと入力内容を一時保存します。申込と駐車場の受付は、次の画面から送信した時点で始まります。</p>
 <div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
 </form>
@@ -118,11 +122,13 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <p class="help" id="confirmHelp">このLINEアカウントで申し込みます。控えは会場の公式LINEで受け取れます。</p>
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="forwardedConfirm" hidden>家族からの転送・その他から申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
-<p>この画面は閉じて大丈夫です。受付番号・参加券とタオルの枚数・駐車場の結果は、申し込んだご本人のLINEで確認できます。</p>
+<p>受付番号・参加券とタオルの枚数・駐車場の結果は、申込控えで確認できます。あとから同じLINEで申込リンクを開くと、控えの確認や別のお子さまの申し込みができます。</p>
 <p class="help receiptHelp"></p>
-<div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">控えが届かないとき</button></div>
+<div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">申込控えを確認する</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を会場LINEに再送する</button></section>
-<section id="saved" hidden><h2>お申し込みを受け付けました</h2>
+<section id="saved" hidden><h2>これまでの申込控え</h2>
+<button type="button" class="primary" id="addOrder" hidden>別のお子さまを申し込む</button>
+<div id="history"></div>
 <p id="delivery" aria-live="polite"></p><p class="help receiptHelp"></p>
 <div class="actions"><button type="button" class="primary" id="backToChat">LINEのトークに戻る</button></div></section>
 </div></main>
@@ -137,6 +143,7 @@ const rehearsal = rehearsalInvite !== null;
 const chatPrefix = rehearsal ? '【スタッフテスト】' : '';
 const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
 let settings, pending, draftRequest, sentConfirmation, venueChatAvailable = false;
+let additional = false;
 let submitDeadline, draftDeadline;
 let countdownTimer, loading = false;
 function status(message, error=false) {
@@ -147,7 +154,8 @@ function status(message, error=false) {
 async function api(action, order, resumeDraft=false, confirmation={}) {
   const result = await fetch('/api/grand-fes/' + action, {
     method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-    body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, ...confirmation, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
+    body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, includeHistory:true,
+      ...(action==='submit' && additional ? {additional:true} : {}), ...confirmation, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
   });
   const data = await result.json();
   if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
@@ -187,6 +195,7 @@ function friendly(error) {
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
+    fes_child_registered:'すでに受付済みのお子さまが含まれています。控えを確認し、今回追加するお子さまだけを入力してください。',
     invalid_line_identity:'LINEの認証期限が切れました。申込リンクを開き直してください。'};
   return messages[error.message] || '通信を確認できませんでした。同じLINEから申込状況をもう一度確認してください。';
 }
@@ -307,6 +316,14 @@ function renderParking(data) {
   el('parkingJump').textContent = '駐車場　'+title+(counted ? '・残り'+remaining+'台' : full ? '・キャンセル待ち' : '');
   el('parkingHelp').textContent = open ? '先着順・1家庭1台。空きは申込中にも変わります。' : '大会への参加は引き続き申し込めます。';
   el('parkingLabel').textContent = open || state === 'unknown' ? '駐車場を希望する（1家庭1台）' : '駐車場のキャンセル待ちを希望する';
+  const prior = additional && data.history?.find(r => ['確保','キャンセル待ち'].includes(r.parking));
+  el('parking').disabled = Boolean(prior);
+  if (prior) {
+    el('parking').checked = true;
+    el('parkingJump').textContent = 'ご家庭の駐車場　'+prior.parkingLabel;
+    el('parkingLabel').textContent = 'ご家庭の駐車場は申込済みです（'+prior.id+'）';
+    el('parkingHelp').textContent = '先の申込結果　'+prior.parkingLabel+'　追加の手続きは不要です。';
+  }
   el('parkingError').hidden = true;
 }
 async function updateParking() {
@@ -316,7 +333,7 @@ async function updateParking() {
   try {
     const data = await api('form');
     if (el('entry').hidden) return;
-    if (data.receipt) { showAccepted(data); return; }
+    if (data.receipt && !additional) { showAccepted(data); return; }
     if (data.window.state !== 'open') { await load(); return; }
     settings = data;
     renderParking(data);
@@ -326,9 +343,33 @@ async function updateParking() {
   } finally { button.disabled = false; button.textContent = '空きを更新'; }
 }
 function showAccepted(data) {
+  additional = false;
   pending = undefined;
+  draftRequest = undefined;
   sentConfirmation = undefined;
   rememberSent(null);
+  settings = {...settings,...data};
+  const history = settings.history || [];
+  el('history').replaceChildren();
+  for (const [i, receipt] of history.entries()) {
+    const detail = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = receipt.children.map(child => child.name).join('・')+'　受付番号 '+receipt.id;
+    detail.append(summary);
+    const event = document.createElement('p');
+    event.textContent = [receipt.event,receipt.hours].filter(Boolean).join('　');
+    detail.append(event);
+    for (const section of receipt.sections) {
+      const heading = document.createElement('strong');
+      heading.textContent = section.title+'　'+section.value;
+      const lines = document.createElement('p');
+      lines.textContent = section.lines.join('\n');
+      detail.append(heading,lines);
+    }
+    detail.open = i === 0;
+    el('history').append(detail);
+  }
+  el('addOrder').hidden = !history.length || settings.window?.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline);
   el('submitted').hidden = el('entry').hidden = el('review').hidden = el('reload').hidden = true;
   el('saved').hidden = false;
   status('');
@@ -336,6 +377,28 @@ function showAccepted(data) {
     '申込は確定しています。控えは会場の公式LINEで受け取れます。';
   el('saved').scrollIntoView({block:'start'});
 }
+function configureConfirm() {
+  el('forwardedConfirm').hidden = !venueChatAvailable;
+  el('confirm').textContent = venueChatAvailable ? '会場の公式LINEから申し込む' : 'この内容で申し込む';
+  if (venueChatAvailable) el('confirmHelp').textContent = 'リンクを開いた場所に合わせてお選びください。ご家族から転送された場合も、このLINEアカウントで申し込めます。';
+}
+el('addOrder').onclick = async () => {
+  if (settings.window.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline)) { await load(); return; }
+  additional = true;
+  el('children').replaceChildren();
+  el('arena').value = el('festival').value = '0';
+  el('parking').checked = false;
+  addChild();
+  el('school').value = settings.history[0].school || '';
+  el('childrenHelp').textContent = '今回追加するお子さまだけを入力してください。受付番号と控えは、先のお申し込みとは別に発行します。';
+  el('backToHistory').hidden = false;
+  renderParking(settings);
+  el('saved').hidden = true;
+  el('entry').hidden = false;
+  status('');
+  el('children').querySelector('[name=child]').focus();
+};
+el('backToHistory').onclick = () => showAccepted(settings);
 async function load() {
   if (loading) return;
   loading = true;
@@ -360,10 +423,17 @@ async function load() {
     });
     el('toChat').hidden=el('backToChat').hidden=!liff.isInClient();
     const requestedAt=Date.now();
-    settings = await api('form', undefined, rehearsal);
+    const sent = sentConfirmation || readSent();
+    settings = await api('form', undefined, rehearsal, sent?.scoped ? {code:sent.code} : {});
     if (Number.isFinite(settings.window?.remainingMs)) submitDeadline=requestedAt+settings.window.remainingMs;
-    if (settings.receipt) { showAccepted(settings); return; }
-    const sent = readSent();
+    venueChatAvailable = await canSendToChat();
+    configureConfirm();
+    if (settings.receipt && settings.confirmationState !== 'pending') {
+      const conflict = settings.confirmationState === 'conflict';
+      showAccepted(settings);
+      if (conflict) status('今回の追加申込は確定していません。これまでの控えをご確認ください。',true);
+      return;
+    }
     if (sent) { showSubmitted(sent); return; }
     if (settings.window.state === 'before' && Number.isFinite(settings.window.now) &&
         Date.parse(settings.window.opensAt) > settings.window.now) {
@@ -375,10 +445,6 @@ async function load() {
       status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
       return;
     }
-    venueChatAvailable = await canSendToChat();
-    el('forwardedConfirm').hidden = !venueChatAvailable;
-    el('confirm').textContent = venueChatAvailable ? '会場の公式LINEから申し込む' : 'この内容で申し込む';
-    if (venueChatAvailable) el('confirmHelp').textContent = 'リンクを開いた場所に合わせてお選びください。ご家族から転送された場合も、このLINEアカウントで申し込めます。';
     if (!el('children').childElementCount) addChild();
     renderParking(settings);
     if (settings.resumeDraft) {
@@ -409,7 +475,8 @@ function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
   draftRequest = preparation; draftDeadline=validUntil;
   const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]);
   el('summary').textContent = ['通常練習で使用している小学校名　'+o.school,'',...lines,'',...quantityLines(o),'',
-    '駐車場　'+(o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
+    '駐車場　'+(el('parking').disabled ? el('parkingHelp').textContent :
+      o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
 }
 function restoreInputs(o) {
@@ -451,7 +518,7 @@ async function sendCode(code, expectVenueChat) {
   if (submitDeadline && Date.now() >= submitDeadline) throw new Error('fes_closed');
   const data = await api('confirm',undefined,false,{code,expectVenueChat});
   if (!data.queued) throw new Error('fes_unavailable');
-  const sent={code,at:Date.now(),expectVenueChat};
+  const sent={code,at:Date.now(),expectVenueChat,scoped:true};
   rememberSent(sent); showSubmitted(sent);
   if (expectVenueChat) {
     // Optional venue evidence. The authenticated application is already durable.
@@ -487,8 +554,9 @@ el('forwardedConfirm').onclick=()=>confirmOrder(false);
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
 el('checkReceipt').onclick=async()=>{
   el('checkReceipt').disabled=true; el('checkResult').textContent='受付状況を確認しています…'; el('sendAgain').hidden=true;
-  try { showAccepted(await api('receipt')); }
+  try { showAccepted(await api('receipt',undefined,false,sentConfirmation?.scoped ? {code:sentConfirmation.code} : {})); }
   catch(error) {
+    if (error.message === 'fes_child_registered') { await load(); return; }
     const missing=error.message==='fes_no_receipt';
     el('checkResult').textContent=missing ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
     el('sendAgain').hidden=!(missing && sentConfirmation && Date.now()-sentConfirmation.at>=60000);

@@ -799,6 +799,9 @@ async function handleGrandFes_(request, env, action) {
     const order = body.order || {};
     const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
+      ...(body.includeHistory === true ? {includeHistory:true} : {}),
+      ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
+      ...(action !== 'submit' && body.code !== undefined ? {code:body.code} : {}),
       ...(rehearsal ? {staffRehearsal:true} : {}),
       ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
       order: action === 'submit' ? {
@@ -816,7 +819,7 @@ async function handleGrandFes_(request, env, action) {
       }
       return json_(result, 200);
     }
-    const known = { fes_input: 400, fes_kana: 400, fes_numbers_exhausted: 409, fes_duplicate_child: 400, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
+    const known = { fes_input: 400, fes_kana: 400, fes_numbers_exhausted: 409, fes_duplicate_child: 400, fes_child_registered: 409, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
     const status = known[result?.message];
     return json_({ ok: false, message: status ? result.message : 'fes_unavailable' }, status || 503);
   } catch (error) {
