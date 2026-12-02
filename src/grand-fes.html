@@ -78,7 +78,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="poster-art"><img src="/grand-fes/event-poster.jpg" width="990" height="1400" fetchpriority="high" alt="GRAND FES 2027 大会ポスター。スポットライトの中で宙返りする選手と金色の大会ロゴ。2027年1月31日、大宮体育館。"></div>
 <div class="event-info"><p><time datetime="2027-01-31"><span class="event-year">2027</span> 1.31</time><small>（日）</small></p><strong>大宮体育館</strong></div></header>
 <div class="application">
-<p id="staffNotice" class="status" hidden><strong>スタッフ用・LINE実機テスト</strong><br>お子さまの名前には架空の名前を入力してください。控えはこのトークに届きます。本番の参加券・駐車枠は消費しません。</p>
+<p id="staffNotice" class="status" hidden><strong>スタッフ用・LINE実機テスト</strong><br>お子さまの名前には架空の名前を入力してください。テスト控えは会場の公式LINEで受け取れます。本番の参加券・駐車枠は消費しません。</p>
 <p id="status" class="status" role="status" aria-live="polite">受付状況を確認しています…</p>
 <section id="waiting" class="slip" aria-labelledby="openingTitle" hidden>
 <h2 id="openingTitle">申込受付開始</h2>
@@ -115,15 +115,16 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
 </form>
 <section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
-<p class="help">「この内容で申し込む」を押すと、会場の公式LINEに申込確認メッセージを送ります。受付が完了すると、同じトークに控えが届きます。</p>
-<div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
+<p class="help" id="confirmHelp">このLINEアカウントで申し込みます。控えは会場の公式LINEで受け取れます。</p>
+<div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="forwardedConfirm" hidden>家族からの転送・その他から申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
-<p>この画面は閉じて大丈夫です。受付番号・参加券とタオルの枚数・駐車場の結果は、会場の公式LINEからこのトークに届きます。</p>
+<p>この画面は閉じて大丈夫です。受付番号・参加券とタオルの枚数・駐車場の結果は、申し込んだご本人のLINEで確認できます。</p>
+<p class="help receiptHelp"></p>
 <div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">控えが届かないとき</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を会場LINEに再送する</button></section>
 <section id="saved" hidden><h2>お申し込みを受け付けました</h2>
-<p id="delivery" aria-live="polite"></p>
-<div class="actions"><button type="button" class="primary" id="backToChat">LINEのトークに戻る</button><button type="button" class="secondary" id="retry" hidden>LINEで控えを受け取る</button></div></section>
+<p id="delivery" aria-live="polite"></p><p class="help receiptHelp"></p>
+<div class="actions"><button type="button" class="primary" id="backToChat">LINEのトークに戻る</button></div></section>
 </div></main>
 <script>
 'use strict';
@@ -135,7 +136,7 @@ const rehearsalInvite = urlParams.get('rehearsal') ?? stateParams.get('rehearsal
 const rehearsal = rehearsalInvite !== null;
 const chatPrefix = rehearsal ? '【スタッフテスト】' : '';
 const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
-let settings, pending, receiptId, draftRequest, sentConfirmation;
+let settings, pending, draftRequest, sentConfirmation, venueChatAvailable = false;
 let submitDeadline, draftDeadline;
 let countdownTimer, loading = false;
 function status(message, error=false) {
@@ -143,10 +144,10 @@ function status(message, error=false) {
   el('status').classList.toggle('error', error);
   el('status').hidden = !message;
 }
-async function api(action, order, resumeDraft=false) {
+async function api(action, order, resumeDraft=false, confirmation={}) {
   const result = await fetch('/api/grand-fes/' + action, {
     method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-    body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
+    body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, ...confirmation, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
   });
   const data = await result.json();
   if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
@@ -180,9 +181,8 @@ function showCountdown(opensAt, now) {
   tick();
 }
 function friendly(error) {
-  if (error.message === 'fes_invite') return '実機テスト用のリンクをもう一度、会場の公式LINEの個別トークから開いてください。';
+  if (error.message === 'fes_invite') return 'スタッフに案内された実機テスト用のリンクを開き直してください。';
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
-    fes_chat:'会場の公式LINEの個別トークに届いたリンクから開き、LINEのメッセージ送信を許可してください。',
     fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、練習会場のスタッフにお問い合わせください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
@@ -332,26 +332,9 @@ function showAccepted(data) {
   el('submitted').hidden = el('entry').hidden = el('review').hidden = el('reload').hidden = true;
   el('saved').hidden = false;
   status('');
-  receiptId = data.receipt.id;
-  el('delivery').textContent = data.delivery === 'accepted' ? '申込控えを会場の公式LINEに送りました。トークでご確認ください。' :
-    '申込控えは会場の公式LINEに届きます。しばらく待っても届かない場合は、下のボタンから受け取りを依頼できます。';
-  el('retry').hidden = data.delivery === 'accepted';
+  el('delivery').textContent = data.delivery === 'accepted' ? '会場の公式LINEのトークで申込控えをご確認ください。' :
+    '申込は確定しています。控えは会場の公式LINEで受け取れます。';
   el('saved').scrollIntoView({block:'start'});
-}
-async function requestChatReceipt() {
-  if (!receiptId || el('retry').disabled) return;
-  el('retry').disabled = true;
-  try {
-    if (!liff.isInClient() || liff.getContext()?.type !== 'utou' ||
-        (await liff.permission.query('chat_message.write')).state !== 'granted') {
-      el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEの個別トークで同じリンクを開き、メッセージ送信を許可してください。';
-      return;
-    }
-    await liff.sendMessages([{type:'text',text:chatPrefix+'GRAND FES 2027 申込控えを受け取る\n'+receiptId}]);
-    el('delivery').textContent = '控えの受け取りを依頼しました。公式LINEの個別トークに戻ってご確認ください。';
-  } catch (_) {
-    el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEから開き直すと、控えの受け取りを再試行できます。';
-  } finally { el('retry').disabled = false; }
 }
 async function load() {
   if (loading) return;
@@ -371,6 +354,11 @@ async function load() {
     if (!window.liff) throw new Error('sdk');
     await liff.init({liffId:'__ACTIVITY_LIFF_ID__',withLoginOnExternalBrowser:true});
     if (!liff.isLoggedIn()) { liff.login({redirectUri:location.href}); return; }
+    const keyword = rehearsal ? 'グランドフェステスト控え' : 'グランドフェス控え';
+    document.querySelectorAll('.receiptHelp').forEach(p => {
+      p.textContent = '控えが届かないときは、申込に使ったLINEで練習会場の公式LINEを友だちに追加し、「'+keyword+'」と送ってください。';
+    });
+    el('toChat').hidden=el('backToChat').hidden=!liff.isInClient();
     const requestedAt=Date.now();
     settings = await api('form', undefined, rehearsal);
     if (Number.isFinite(settings.window?.remainingMs)) submitDeadline=requestedAt+settings.window.remainingMs;
@@ -387,7 +375,10 @@ async function load() {
       status(settings.window.state === 'closed' ? '大会の申し込みは締め切りました。' : '受付開始は12月20日（日）12:00です。');
       return;
     }
-    if (!await canSendToChat()) throw new Error('fes_chat');
+    venueChatAvailable = await canSendToChat();
+    el('forwardedConfirm').hidden = !venueChatAvailable;
+    el('confirm').textContent = venueChatAvailable ? '会場の公式LINEから申し込む' : 'この内容で申し込む';
+    if (venueChatAvailable) el('confirmHelp').textContent = 'リンクを開いた場所に合わせてお選びください。ご家族から転送された場合も、このLINEアカウントで申し込めます。';
     if (!el('children').childElementCount) addChild();
     renderParking(settings);
     if (settings.resumeDraft) {
@@ -411,7 +402,7 @@ el('entry').onsubmit = event => {
   showReview(o, prepareDraft(o));
 };
 function prepareDraft(o) {
-  // Opening the review only stages an order. All allocation waits for the signed chat event.
+  // Opening the review only stages an order. The final button authorizes acceptance.
   return api('submit',o).then(data=>({data}),error=>({error}));
 }
 function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
@@ -434,8 +425,10 @@ function restoreInputs(o) {
 }
 el('edit').onclick = () => { draftRequest=undefined; el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
 async function canSendToChat() {
-  return liff.isInClient() && liff.getContext()?.type === 'utou' &&
-    (await liff.permission.query('chat_message.write')).state === 'granted';
+  try {
+    return liff.isInClient() && liff.getContext()?.type === 'utou' &&
+      (await liff.permission.query('chat_message.write')).state === 'granted';
+  } catch (_) { return false; }
 }
 function sentStorageKey() {
   const user=liff.getDecodedIDToken?.()?.sub || liff.getContext?.()?.userId;
@@ -454,12 +447,17 @@ function readSent() {
   } catch (_) { /* Storage can be unavailable in LINE. */ }
   return null;
 }
-async function sendCode(code) {
+async function sendCode(code, expectVenueChat) {
   if (submitDeadline && Date.now() >= submitDeadline) throw new Error('fes_closed');
-  if (!await canSendToChat()) throw new Error('fes_chat');
-  await liff.sendMessages([{type:'text', text:chatPrefix+'GRAND FES 2027 申込を送信します\n照合番号 '+code}]);
-  const sent={code,at:Date.now()};
+  const data = await api('confirm',undefined,false,{code,expectVenueChat});
+  if (!data.queued) throw new Error('fes_unavailable');
+  const sent={code,at:Date.now(),expectVenueChat};
   rememberSent(sent); showSubmitted(sent);
+  if (expectVenueChat) {
+    // Optional venue evidence. The authenticated application is already durable.
+    try { await liff.sendMessages([{type:'text',text:chatPrefix+'GRAND FES 2027 申込を送信します\n照合番号 '+code}]); }
+    catch (_) { el('checkResult').textContent='申込は送信済みです。控えは上記の方法で受け取れます。'; }
+  }
 }
 function showSubmitted(sent) {
   sentConfirmation=sent;
@@ -467,9 +465,9 @@ function showSubmitted(sent) {
   el('submitted').hidden=false; el('sendAgain').hidden=true; el('checkResult').textContent='';
   status(''); el('submittedTitle').focus(); el('submitted').scrollIntoView({block:'start'});
 }
-el('confirm').onclick = async () => {
+async function confirmOrder(expectVenueChat) {
   if (el('confirm').disabled || !pending || sentConfirmation) return;
-  el('confirm').disabled = el('edit').disabled = true; el('confirm').textContent='送信中…';
+  el('confirm').disabled = el('forwardedConfirm').disabled = el('edit').disabled = true;
   try {
     if (submitDeadline && Date.now()>=submitDeadline) throw new Error('fes_closed');
     if (!draftRequest || Date.now() >= draftDeadline) {
@@ -479,11 +477,13 @@ el('confirm').onclick = async () => {
     if (error) { draftRequest=undefined; throw error; }
     if (data.receipt) { showAccepted(data); return; }
     if (!/^[a-f0-9]{32}$/.test(data.confirmationCode || '')) throw new Error('fes_unavailable');
-    await sendCode(data.confirmationCode);
+    await sendCode(data.confirmationCode,expectVenueChat);
   }
   catch(error) { status(friendly(error),true); }
-  finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
-};
+  finally { el('confirm').disabled=el('forwardedConfirm').disabled=el('edit').disabled=false; }
+}
+el('confirm').onclick=()=>confirmOrder(venueChatAvailable);
+el('forwardedConfirm').onclick=()=>confirmOrder(false);
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
 el('checkReceipt').onclick=async()=>{
   el('checkReceipt').disabled=true; el('checkResult').textContent='受付状況を確認しています…'; el('sendAgain').hidden=true;
@@ -497,11 +497,10 @@ el('checkReceipt').onclick=async()=>{
 el('sendAgain').onclick=async()=>{
   if (!sentConfirmation || el('sendAgain').disabled) return;
   el('sendAgain').disabled=true; el('checkReceipt').disabled=true;
-  try { await sendCode(sentConfirmation.code); }
+  try { await sendCode(sentConfirmation.code,sentConfirmation.expectVenueChat === true && venueChatAvailable); }
   catch(error) { el('checkResult').textContent=friendly(error); }
   finally { el('sendAgain').disabled=el('checkReceipt').disabled=false; }
 };
-el('retry').onclick = requestChatReceipt;
 el('parkingUpdate').onclick = updateParking;
 el('reload').onclick=load;
 window.addEventListener('DOMContentLoaded',load);

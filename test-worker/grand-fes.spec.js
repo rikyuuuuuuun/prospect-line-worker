@@ -23,7 +23,7 @@ it('本番の互換日でもLINEへのリクエストを作れ、会場の接続
 
 it('アプリから会場別の内部送信・点検を直接実行できない',async()=>{
   const outbound=vi.spyOn(globalThis,'fetch').mockRejectedValue(new Error('unexpected outbound call'));
-  for(const action of ['send','status']){
+  for(const action of ['send','status','requested']){
     expect((await request('/internal/grand-fes/'+action,{id:'GF27-001',route:'b/tsuruse'})).status).toBe(403);
   }
   expect(outbound).not.toHaveBeenCalled();

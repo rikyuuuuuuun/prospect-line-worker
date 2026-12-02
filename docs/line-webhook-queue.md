@@ -26,13 +26,20 @@ intake sheet. GAS does not use `replyToken`, so queue latency does not affect an
 
 ## Configuration
 
-GRAND FES single-confirmation messages from verified venue chats are committed in batches of up to ten.
+GRAND FES final confirmations from verified LIFF logins and signed venue chats are committed in batches of up to ten.
 GAS assigns the reception number and parking under the same lock used by Google Forms. The consumer
 acknowledges the envelope after the ledger commit and a durable handoff to `prospect-grand-fes-receipts`.
 Its independent consumer reads the confirmed rows, pushes from each venue with the saved LINE retry key,
 and marks only accepted pushes. Both consumers use the existing dead-letter queue. To investigate
 a pending registration, check the matching production or staff ledger first, then the receipt status.
 The staff participant view reads only `GRAND FES 2027 LINE実機テスト`.
+
+A forwarded link works without posting to the family chat. The authenticated submitter owns the
+order. A unique practice-school match is marked 練習校照合 in the ledger; an unknown school stays
+要確認. A matching signed venue confirmation records the official venue. Parents who did not
+receive the push can send グランドフェス控え (staff rehearsal: グランドフェステスト控え) from the
+same LINE account in a private chat with a participating venue. That request only sends the
+requester's own confirmed order and never allocates another ticket or parking space.
 
 | Item | Value |
 |---|---|

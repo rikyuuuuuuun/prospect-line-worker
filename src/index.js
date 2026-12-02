@@ -97,7 +97,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = normalizePath_(url.pathname);
-    if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send'].includes(path)) {
+    if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send','internal/grand-fes/requested'].includes(path)) {
       if (!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY, request.headers.get('authorization') || '')) {
         return json_({ok:false},403);
       }
@@ -163,7 +163,7 @@ export default {
     if (request.method === 'GET' && path === 'api/grand-fes/time') {
       return json_({ now: Date.now() }, 200);
     }
-    if (request.method === 'POST' && ['form', 'submit', 'receipt'].some(action => path === 'api/grand-fes/' + action)) {
+    if (request.method === 'POST' && ['form', 'submit', 'confirm', 'receipt'].some(action => path === 'api/grand-fes/' + action)) {
       return handleGrandFes_(request, env, path.split('/').pop());
     }
 
@@ -292,9 +292,13 @@ export async function consumeLineWebhookBatch_(batch, env, ctx) {
   const confirmed = [];
   const ordinary = [];
   for (const message of batch.messages) {
+    if (message.body?.kind === 'grand_fes_confirm' && !env.GRAND_FES_RECEIPTS) {
+      message.retry({delaySeconds:15});
+      continue;
+    }
     const entry = env.GRAND_FES_RECEIPTS && grandFesConfirmation(message.body, ROUTES);
     if (entry) {
-      await prepareLineForward_(ctx, env, entry.route, message.body.body);
+      if (message.body.v === 1) await prepareLineForward_(ctx, env, entry.route, message.body.body);
       confirmed.push({entry,message});
     } else ordinary.push(message);
   }
@@ -769,6 +773,7 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
 }
 
 async function handleGrandFes_(request, env, action) {
+  const receivedAt = Date.now();
   try {
     const body = await readJsonBody_(request);
     const rehearsal = Object.hasOwn(body, 'rehearsalInvite');
@@ -780,6 +785,17 @@ async function handleGrandFes_(request, env, action) {
       if (!constantTimeEqual_(digest, env.GRAND_FES_REHEARSAL_INVITE_HASH || '')) return json_({ok:false,message:'fes_invite'},403);
     }
     const identity = await verifyLineIdToken_(body.idToken, env);
+    if (action === 'confirm') {
+      if (!env.LINE_WEBHOOK_QUEUE || !env.GRAND_FES_RECEIPTS) return json_({ok:false,message:'fes_unavailable'},503);
+      if (typeof body.code !== 'string' || !/^[a-f0-9]{32}$/.test(body.code) || typeof body.expectVenueChat !== 'boolean') {
+        return json_({ok:false,message:'fes_input'},400);
+      }
+      // The receipt recipient and the arrival time come from this request's verified
+      // session and the server clock. A venue can only attest its route via a webhook.
+      await env.LINE_WEBHOOK_QUEUE.send({v:2, kind:'grand_fes_confirm', user:identity.sub,
+        code:body.code, at:receivedAt, test:rehearsal, expectVenueChat:body.expectVenueChat}, {contentType:'json'});
+      return json_({ok:true,queued:true},200);
+    }
     const order = body.order || {};
     const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,

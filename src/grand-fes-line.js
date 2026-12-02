@@ -5,11 +5,14 @@ export async function handleVenueLine(action, body, env, routes, forward) {
   const channel = String(body.channelId || '');
   if (!secret || !/^\d{9,12}$/.test(channel)) return {ok:false, state:'missing'};
   let receipt;
-  if (action === 'send') {
+  if (action === 'send' || action === 'requested') {
     const rehearsal = /^TEST-GF27-\d{3}$/.test(body.id || '');
     if (!rehearsal && !/^GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(body.id || '')) return {ok:false};
     // Recipient, text and retry key must come from a confirmed row for this venue.
-    receipt = await forward(env, routeKey, JSON.stringify({source:'grand_fes_delivery_details',id:body.id}),1);
+    const lookup = action === 'requested' ?
+      {source:'grand_fes_requested_details',id:body.id,user:body.user,eventId:body.eventId} :
+      {source:'grand_fes_delivery_details',id:body.id};
+    receipt = await forward(env, routeKey, JSON.stringify(lookup),1);
     if (!receipt?.ok || receipt.id !== body.id) return {ok:false};
     if (receipt.sent) return {ok:true};
     if (!/^U[\da-f]{32}$/i.test(receipt.to) || typeof receipt.text !== 'string' ||

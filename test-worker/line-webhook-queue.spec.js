@@ -37,6 +37,30 @@ it('acknowledges a verified webhook after enqueueing it, without waiting for GAS
   expect(send.mock.calls[0][0]).toMatchObject({ v: 1, route, body });
 });
 
+it('confirms forwarded LIFF entries through the durable batch after identity verification, without any venue webhook',async()=>{
+  const owner='U'+'a'.repeat(32),code='6'.repeat(32);
+  const send=vi.spyOn(env.LINE_WEBHOOK_QUEUE,'send').mockResolvedValue(undefined);
+  const handoff=vi.spyOn(env.GRAND_FES_RECEIPTS,'sendBatch').mockResolvedValue(undefined);
+  const confirm=fields=>worker.fetch(new Request('https://fixture.invalid/api/grand-fes/confirm',{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({idToken:'fixture',code,expectVenueChat:false,...fields})}),env,createExecutionContext());
+  network.mockResolvedValueOnce(Response.json({}, {status:400}));
+  expect((await confirm({})).status).toBe(401);expect(send).not.toHaveBeenCalled();
+  expect((await confirm({rehearsalInvite:'bad'})).status).toBe(403);expect(send).not.toHaveBeenCalled();
+  network.mockResolvedValueOnce(Response.json({sub:owner,aud:env.LINE_LOGIN_CHANNEL_ID}));
+  const response=await confirm({user:'wrong',route:'b/tsuruse',staffRehearsal:true,at:1});
+  expect(await response.json()).toEqual({ok:true,queued:true});
+  const item=send.mock.lastCall[0];
+  expect(item).toMatchObject({v:2,user:owner,code,test:false,expectVenueChat:false});
+  expect(item.at).toBeGreaterThan(1);expect(item).not.toHaveProperty('route');
+  network.mockImplementation(async(_,init)=>{
+    const {source,entries}=JSON.parse(init.body);
+    expect(source).toBe('grand_fes_confirm_batch');expect(entries[0]).toMatchObject({user:owner,route:null,code});
+    return Response.json({ok:true,receipts:[{id:'GF27-001',route}]});
+  });
+  expect((await consume([message('forwarded',item)])).explicitAcks).toEqual(['forwarded']);
+  expect(handoff.mock.lastCall[0][0].body).toEqual({id:'GF27-001',route});
+});
+
 it('rejects an invalid signature before anything is enqueued', async () => {
   const send = vi.spyOn(env.LINE_WEBHOOK_QUEUE, 'send').mockResolvedValue(undefined);
   const { request } = await signedRequest([chat], 'wrong-secret');
