@@ -108,12 +108,13 @@ it('仮入力は照合番号だけを返し、申込経由チームの指定を�
   const code='0123456789abcdef0123456789abcdef';
   vi.spyOn(globalThis,'fetch').mockImplementation(async (url,opts)=>{
     if(String(url).includes('oauth2')) return Response.json({sub:'U'+'a'.repeat(32),aud:env.LINE_LOGIN_CHANNEL_ID});
-    const {order}=JSON.parse(opts.body);
+    const {order,venueOnly}=JSON.parse(opts.body);
+    expect(venueOnly).toBe(true);
     expect(order).not.toHaveProperty('team');
     expect(order).not.toHaveProperty('route');
     return Response.json({ok:true,confirmationCode:code,team:'A',venue:'運営限定'});
   });
-  const res=await request('/api/grand-fes/submit',{idToken:'fixture',order:{team:'B',route:'b/tsuruse'}});
+  const res=await request('/api/grand-fes/submit',{idToken:'fixture',venueOnly:true,order:{team:'B',route:'b/tsuruse'}});
   expect(await res.json()).toEqual({ok:true,confirmationCode:code});
 });
 
