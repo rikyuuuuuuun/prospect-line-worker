@@ -149,6 +149,8 @@ const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付�
 let settings, pending, draftRequest, sentConfirmation;
 let additional = false;
 let rehearsalReady = !rehearsal, rehearsalEdited = false, slowConnection = false;
+let parkingSnapshot, parkingRead;
+let rehearsalParkingFailed = false;
 let lineStartup, sdkDownload, additionalDraft;
 const rehearsalDraftKey = 'gf27-before-login:'+(venueLink || 'common');
 function keepTypingForReload() {
@@ -157,7 +159,7 @@ function keepTypingForReload() {
 }
 function showRehearsalEntry() {
   if (!settings) {
-    // Public choices only. History, contact details and parking come from the verified form API.
+    // Family history is private. The shared parking count loads separately.
     settings={grades:['年少','年中','年長',...Array.from({length:6},(_,i)=>'小学'+(i+1)+'年生'),
       ...Array.from({length:3},(_,i)=>'中学'+(i+1)+'年生'),...Array.from({length:3},(_,i)=>'高校'+(i+1)+'年生'),'その他'],
       maxChildren:6,ticketFees:{arena:5000,festival:5000,none:4000}};
@@ -173,7 +175,7 @@ function showRehearsalEntry() {
   }
   if (el('review').hidden && el('saved').hidden && el('submitted').hidden) el('entry').hidden=false;
   el('entry').querySelector('[type=submit]').disabled=true;
-  el('parkingUpdate').disabled=true;
+  void updateRehearsalParking(true);
   rehearsalReady=false;
   status('先にお子さまの情報を入力できます。');
   performance.mark?.('grand-fes:form-visible');
@@ -208,7 +210,7 @@ async function api(action, order, resumeDraft=false, confirmation={}) {
     const result = await fetch('/api/grand-fes/' + action, {
       method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
       body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, includeHistory:true,
-        ...(action==='submit' && additional ? {additional:true} : {}), ...confirmation, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:controller.signal
+          ...(action==='submit' && additional ? {additional:true} : {}), ...confirmation, ...(rehearsal ? {rehearsalInvite,resumeDraft,separateParking:true} : {})}), signal:controller.signal
     });
     const data = await result.json();
     if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
@@ -341,6 +343,10 @@ function refresh() {
   el('quantity').textContent = quantityLines(o).join('\n');
 }
 function renderParking(data) {
+  if (rehearsal && parkingSnapshot) {
+    data.parkingAvailability=parkingSnapshot.parkingAvailability;
+    data.parkingFull=data.parkingAvailability.state!=='available';
+  }
   const availability = data.parkingAvailability;
   const state = availability?.state || (data.parkingFull === true ? 'waiting' : data.parkingFull === false ? 'available' : 'unknown');
   const open = state === 'available', full = state === 'full';
@@ -366,9 +372,41 @@ function renderParking(data) {
     el('parkingLabel').textContent = 'ご家庭の駐車場は申込済みです（'+prior.id+'）';
     el('parkingHelp').textContent = '先の申込結果　'+prior.parkingLabel+'　追加の手続きは不要です。';
   }
-  el('parkingError').hidden = true;
+  el('parkingError').hidden = !rehearsal || !rehearsalParkingFailed;
+  if (rehearsal && parkingSnapshot) {
+    const checked=new Date(parkingSnapshot.checkedAt).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
+    el('parkingDetail').textContent+='（'+checked+' 確認）';
+  }
+}
+function updateRehearsalParking(initial=false) {
+  if (parkingRead) return parkingRead;
+  const button=el('parkingUpdate');
+  button.disabled=true;button.textContent='更新中…';
+  async function read(allowRecent) {
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
+    try {
+      const response=await fetch('/api/grand-fes/parking',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',
+        body:JSON.stringify({rehearsalInvite,allowRecent}),signal:controller.signal});
+      const data=await response.json();
+      if(!response.ok || !data.ok || !data.parkingAvailability) throw Error('fes_parking_unavailable');
+      parkingSnapshot=data;
+      rehearsalParkingFailed=false;
+      renderParking(settings);
+      return data.refreshNeeded;
+    } finally {clearTimeout(timer);}
+  }
+  parkingRead=(async()=>{
+    try { if(await read(initial) && initial) await read(false); }
+    catch (_) {
+      rehearsalParkingFailed=true;
+      el('parkingError').textContent=parkingSnapshot ? '更新できませんでした。表示は前回確認した時点の台数です。' : '駐車場の空き状況を取得できませんでした。「空きを更新」で再確認できます。';
+      el('parkingError').hidden=false;
+    } finally {button.disabled=false;button.textContent='空きを更新';}
+  })().finally(()=>{parkingRead=undefined;});
+  return parkingRead;
 }
 async function updateParking() {
+  if (rehearsal) return updateRehearsalParking();
   const button = el('parkingUpdate');
   button.disabled = true;
   button.textContent = '更新中…';
@@ -482,14 +520,13 @@ async function load() {
     el('toChat').hidden=el('backToChat').hidden=!liff.isInClient();
     const requestedAt=Date.now();
     const sent = sentConfirmation || readSent();
-    if (rehearsal) status('入力を続けられます。申込履歴と駐車場を確認しています。');
+    if (rehearsal) status('入力を続けられます。申込履歴を確認しています。');
     const verified = await api('form', undefined, rehearsal, sent?.scoped ? {code:sent.code} : {});
     settings=verified;
     if (rehearsal) {
       clearTimeout(startupTimer); slowConnection=false; el('reload').hidden=true;
       rehearsalReady=settings.window.state==='open';
       el('entry').querySelector('[type=submit]').disabled=!rehearsalReady;
-      el('parkingUpdate').disabled=!rehearsalReady;
       if (rehearsalEdited && settings.receipt && !el('entry').hidden) additionalDraft=order();
     }
     if (Number.isFinite(settings.window?.remainingMs)) submitDeadline=requestedAt+settings.window.remainingMs;
@@ -617,8 +654,8 @@ function showSubmitted(sent) {
   el('submitted').hidden=false; el('sendAgain').hidden=true; el('checkResult').textContent='';
   status(''); el('submittedTitle').focus(); el('submitted').scrollIntoView({block:'start'});
   receiptTimer=setTimeout(()=>{
-    if (sentConfirmation===sent && !document.hidden) checkSubmittedReceipt();
-  },10000);
+    if (sentConfirmation===sent && !document.hidden) checkSubmittedReceipt(rehearsal);
+  },rehearsal ? 2500 : 10000);
 }
 async function confirmOrder() {
   if (el('confirm').disabled || !pending || sentConfirmation) return;
@@ -639,7 +676,7 @@ async function confirmOrder() {
 }
 el('confirm').onclick=confirmOrder;
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
-async function checkSubmittedReceipt() {
+async function checkSubmittedReceipt(followUp=false) {
   const sent=sentConfirmation;
   if (!sent || el('checkReceipt').disabled) return;
   clearTimeout(receiptTimer);
@@ -652,6 +689,9 @@ async function checkSubmittedReceipt() {
     if (sentConfirmation!==sent) return;
     if (error.message === 'fes_child_registered') { await load(); return; }
     const missing=error.message==='fes_no_receipt';
+    if (missing && followUp) receiptTimer=setTimeout(()=>{
+      if(sentConfirmation===sent && !document.hidden) checkSubmittedReceipt();
+    },7500);
     el('checkResult').textContent=missing ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
     el('sendAgain').hidden=!(missing && !sent.venueOnly && Date.now()-sent.at>=60000);
   } finally { el('checkReceipt').disabled=false; }
