@@ -1,8 +1,23 @@
 import { DurableObject } from 'cloudflare:workers';
-import { buildReservationAvailabilitySnapshot_ } from './index.js';
+import { buildReservationAvailabilitySnapshot_, fetchRehearsalParking_ } from './index.js';
 
 // Public reservation availability only. No LINE IDs, names, tokens, or secrets are stored here.
 export class AvailabilitySnapshot extends DurableObject {
+  // A separately named instance serves the event rehearsal. Concurrent reads share one ledger request.
+  async getRehearsalParking(allowRecent) {
+    const prior=this.rehearsalParking || await this.ctx.storage.get('rehearsal-parking');
+    const age=prior ? Date.now()-prior.checkedAt : Infinity;
+    if(age>=0 && age<=(allowRecent ? 60000 : 5000)) return prior;
+    if(!this.parkingRefresh) {
+      this.parkingRefresh=fetchRehearsalParking_(this.env).then(async snapshot=>{
+        await this.ctx.storage.put('rehearsal-parking',snapshot);
+        this.rehearsalParking=snapshot;
+        return snapshot;
+      }).finally(()=>{this.parkingRefresh=null;});
+    }
+    return this.parkingRefresh;
+  }
+
   // All routes change in one transaction. No TTL, alarms, or origin read on get.
   async getTrialConfig(route) {
     const records = await this.ctx.storage.get(['trial:meta', 'trial:route:' + route]);

@@ -13,7 +13,7 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
-  const draft=Promise.withResolvers(), delivered=Promise.withResolvers(), calls=[], messages=[];
+  const draft=Promise.withResolvers(), delivered=Promise.withResolvers(), calls=[], messages=[], parkingCalls=[];
   let receiptCheck;
   const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,
     ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
@@ -22,7 +22,12 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
     isInClient:()=>context!=='external',permission:{query:async()=>({state:permission})},
     sendMessages:async m=>{messages.push(m); if(failChat)throw Error('LINE unavailable');return delivered.promise;}};
   const fetch=async(url,opts)=>{
-    const action=url.split('/').at(-1); calls.push([action,JSON.parse(opts.body)]);
+    const action=url.split('/').at(-1);
+    if(action==='parking') {
+      parkingCalls.push(JSON.parse(opts.body));
+      return {ok:true,json:async()=>({ok:true,checkedAt:Date.now(),parkingAvailability:{state:'available',capacity:180,remaining:25}})};
+    }
+    calls.push([action,JSON.parse(opts.body)]);
     if(action==='form' && beforeForm)await beforeForm();
     const data=action==='form'?result:action==='submit'?await draft.promise:action==='confirm'?
       {ok:!failConfirm,queued:!failConfirm,message:'fes_unavailable'}:receiptResult || {ok:false,message:'fes_no_receipt'};
@@ -30,10 +35,10 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   };
   const c={document:dom.document,location:dom.location,localStorage:dom.localStorage,sessionStorage:dom.sessionStorage,addEventListener:()=>{},
     liff,fetch,URLSearchParams,AbortSignal,AbortController,Date,clearTimeout,performance,
-    setTimeout(fn,ms){if(ms===10000){receiptCheck=fn;return 0;}return setTimeout(fn,ms);},
+    setTimeout(fn,ms){if([2500,7500,10000].includes(ms)){receiptCheck=fn;return 0;}return setTimeout(fn,ms);},
     Option:function(label,value){const o=dom.document.createElement('option');o.textContent=label;o.value=value;return o;}};
   c.window=c;vm.createContext(c);vm.runInContext(script,c);
-  return {get,calls,messages,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck()};
+  return {get,calls,parkingCalls,messages,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck()};
 }
 
 test('兄弟を追加しても学校欄は1つで、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
@@ -148,6 +153,21 @@ test('過去の控えから別のお子さまだけを申し込み、確定待�
   assert.equal(f.get('submitted').hidden,false);assert.equal(f.get('saved').hidden,true);
   const closed=fixture({form:{...form,window:{state:'closed'}}});await closed.run('load()');
   assert.equal(closed.get('addOrder').hidden,true);assert.match(closed.get('history').textContent,/TEST-GF27-001/);
+});
+
+test('台帳・LINEの本人確認を待たず駐車台数を表示し、空き更新では履歴を取り直さない',async()=>{
+  const identity=Promise.withResolvers();
+  const f=fixture({init:()=>identity.promise});
+  const opening=f.run('load()');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(f.get('parkingDetail').textContent,/残り 25台/);
+  assert.equal(f.get('entry').querySelector('[type=submit]').disabled,true);
+  assert.deepEqual(f.parkingCalls,[{rehearsalInvite:'test',allowRecent:true}]);
+  await f.get('parkingUpdate').onclick();
+  assert.deepEqual(f.parkingCalls[1],{rehearsalInvite:'test',allowRecent:false});
+  assert.equal(f.calls.length,0);identity.resolve();await opening;
+  assert.match(f.get('parkingDetail').textContent,/残り 25台/);
+  assert.equal(f.calls[0][1].separateParking,true);
 });
 
 test('LINEと台帳の応答前に入力でき、古い下書きが届いても入力中の内容を保持する',async()=>{
