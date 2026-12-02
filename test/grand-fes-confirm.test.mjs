@@ -61,17 +61,17 @@ test('LINE送信が失敗した時は完了を表示せず、同じ内容を再�
   assert.equal(f.get('confirm').disabled,false);assert.equal(f.dom.localStorage.length,0);
 });
 
-test('同じリンクで控えを開くと、券種・タオル・駐車結果がLINEと同じ見出しで表示される',async()=>{
+test('受付済み画面はトークへ案内し、未送信の控えだけLINEで受け取りを依頼できる',async()=>{
   const f=fixture();await f.run('load()');
-  const receipt={id:'TEST-GF27-001',event:'2027年1月31日（日）　大宮体育館',hours:'10:00〜16:00',sections:[
-    {title:'参加券',value:'2枚',lines:['<見本 花>（ミホン ハナ）\n小学4年生　タオル付き（A アリーナ）','見本 空\n年少　タオルなし']},
-    {title:'受け取るタオル',value:'合計3枚',lines:['参加券に付く分　1枚（A アリーナ）','追加購入分　2枚（B フェスティバル）']},
-    {title:'駐車場',value:'キャンセル待ち',lines:['現在、駐車枠は確保できていません。']},
-  ]};
-  f.run('showReceipt('+JSON.stringify({receipt,existing:true,delivery:'accepted'})+')');
-  assert.equal(f.get('saved').hidden,false);assert.equal(f.get('personalParking').hidden,true);
-  const sections=f.get('receipt').querySelectorAll('section');
-  assert.deepEqual(Array.from(sections,s=>s.querySelector('h3').textContent),['参加券2枚','受け取るタオル合計3枚','駐車場キャンセル待ち']);
-  assert.match(sections[0].textContent,/<見本 花>/);assert.equal(sections[0].querySelector('見本'),null);
-  assert.match(f.get('receipt').textContent,/10:00〜16:00/);
+  assert.equal(f.calls[0][1].statusOnly,true);
+  const receipt={id:'TEST-GF27-001'};
+  f.run('showAccepted('+JSON.stringify({receipt,delivery:'accepted'})+')');
+  assert.equal(f.get('saved').hidden,false);assert.equal(f.get('retry').hidden,true);
+  assert.match(f.get('delivery').textContent,/トークでご確認/);
+  assert.doesNotMatch(f.get('saved').textContent,/TEST-GF27-001|リンク|タオル|駐車場/);
+  assert.equal(f.get('saved').querySelector('a'),null);
+  f.run('showAccepted('+JSON.stringify({receipt,delivery:'pending'})+')');
+  assert.equal(f.get('retry').hidden,false);
+  f.delivered.resolve();await f.get('retry').onclick();
+  assert.match(f.messages[0][0].text,/申込控えを受け取る\nTEST-GF27-001$/);
 });

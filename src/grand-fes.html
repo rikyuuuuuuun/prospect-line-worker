@@ -50,12 +50,7 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .park-detail{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}
 .park-actions{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:8px 0}
 .park-actions .help{flex:1}.park-actions button{flex:none;font-size:15px}
-#parkingSection{scroll-margin-top:16px}#personalParking{margin-top:16px;padding-top:12px;border-top:1px dashed var(--edge)}
-.receipt-meta{white-space:pre-line;overflow-wrap:anywhere}.receipt-meta strong{display:block;letter-spacing:.03em}
-.receipt-section{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--edge);overflow-wrap:anywhere}
-.receipt-section h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;color:var(--ink)}
-.receipt-section h3 strong{color:var(--red);font-size:1.15em}
-.receipt-section p{margin-top:7px;white-space:pre-line}
+#parkingSection{scroll-margin-top:16px}
 .slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
 #entry,#review,#saved{scroll-margin-top:16px}
 #waiting{border-top:5px solid var(--red);padding:20px;position:relative}
@@ -124,12 +119,11 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
 <p>この画面は閉じて大丈夫です。受付番号・参加券とタオルの枚数・駐車場の結果は、会場の公式LINEからこのトークに届きます。</p>
-<div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">控えを確認する</button></div>
+<div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">控えが届かないとき</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を会場LINEに再送する</button></section>
 <section id="saved" hidden><h2>お申し込みを受け付けました</h2>
-<div class="slip"><div id="receipt"></div><div id="personalParking"><p class="help">駐車場</p><strong id="personalResult"></strong><p id="parkingNote" class="help" hidden></p></div></div>
-<p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>控えをもう一度リクエストする</button>
-<p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
+<p id="delivery" aria-live="polite"></p>
+<div class="actions"><button type="button" class="primary" id="backToChat">LINEのトークに戻る</button><button type="button" class="secondary" id="retry" hidden>LINEで控えを受け取る</button></div></section>
 </div></main>
 <script>
 'use strict';
@@ -141,7 +135,7 @@ const rehearsalInvite = urlParams.get('rehearsal') ?? stateParams.get('rehearsal
 const rehearsal = rehearsalInvite !== null;
 const chatPrefix = rehearsal ? '【スタッフテスト】' : '';
 const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
-let settings, pending, savedReceipt, draftRequest, sentConfirmation;
+let settings, pending, receiptId, draftRequest, sentConfirmation;
 let submitDeadline, draftDeadline;
 let countdownTimer, loading = false;
 function status(message, error=false) {
@@ -152,7 +146,7 @@ function status(message, error=false) {
 async function api(action, order, resumeDraft=false) {
   const result = await fetch('/api/grand-fes/' + action, {
     method:'POST', headers:{'content-type':'application/json'}, cache:'no-store',
-    body:JSON.stringify({idToken:liff.getIDToken(), order, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
+    body:JSON.stringify({idToken:liff.getIDToken(), order, statusOnly:true, ...(rehearsal ? {rehearsalInvite,resumeDraft} : {})}), signal:AbortSignal.timeout(60000)
   });
   const data = await result.json();
   if (!result.ok || !data.ok) throw new Error(data.message || 'fes_unavailable');
@@ -189,7 +183,7 @@ function friendly(error) {
   if (error.message === 'fes_invite') return '実機テスト用のリンクをもう一度、会場の公式LINEの個別トークから開いてください。';
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
     fes_chat:'会場の公式LINEの個別トークに届いたリンクから開き、LINEのメッセージ送信を許可してください。',
-    fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、同じリンクから受付状況を確認し、もう一度お申し込みください。',
+    fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、練習会場のスタッフにお問い合わせください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
@@ -322,7 +316,7 @@ async function updateParking() {
   try {
     const data = await api('form');
     if (el('entry').hidden) return;
-    if (data.receipt) { showReceipt(data); return; }
+    if (data.receipt) { showAccepted(data); return; }
     if (data.window.state !== 'open') { await load(); return; }
     settings = data;
     renderParking(data);
@@ -331,55 +325,21 @@ async function updateParking() {
     el('parkingError').hidden = false;
   } finally { button.disabled = false; button.textContent = '空きを更新'; }
 }
-function showReceipt(data) {
+function showAccepted(data) {
   pending = undefined;
   sentConfirmation = undefined;
   rememberSent(null);
   el('submitted').hidden = el('entry').hidden = el('review').hidden = el('reload').hidden = true;
   el('saved').hidden = false;
-  status(data.existing ? '受付済みの申込内容を表示しています。' : '');
-  const r = data.receipt;
-  savedReceipt = r;
-  const receipt = el('receipt');
-  const meta = document.createElement('div');
-  meta.className = 'receipt-meta';
-  const number = document.createElement('strong');
-  number.textContent = '受付番号　' + r.id;
-  meta.append(number, r.event + (r.hours ? '\n開催時間　' + r.hours : ''));
-  receipt.replaceChildren(meta);
-  el('personalParking').hidden = Array.isArray(r.sections);
-  if (Array.isArray(r.sections)) {
-    for (const item of r.sections) {
-      const section = document.createElement('section');
-      section.className = 'receipt-section';
-      const heading = document.createElement('h3');
-      const value = document.createElement('strong');
-      value.textContent = item.value;
-      heading.append(item.title, value);
-      section.append(heading);
-      for (const line of item.lines) {
-        const p = document.createElement('p');
-        p.textContent = line;
-        section.append(p);
-      }
-      receipt.append(section);
-    }
-  } else {
-    // Receipts served by an earlier GAS release or stored in the staff preview.
-    const details = document.createElement('pre');
-    details.textContent = [r.school ? '通常練習の小学校　'+r.school : '', ...r.lines, '', ...quantityLines(r)].join('\n');
-    receipt.append(details);
-    el('personalResult').textContent = r.parkingLabel || r.parking;
-    el('parkingNote').hidden = !r.parkingNote;
-    el('parkingNote').textContent = r.parkingNote || '';
-  }
-  el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
-    '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
+  status('');
+  receiptId = data.receipt.id;
+  el('delivery').textContent = data.delivery === 'accepted' ? '申込控えを会場の公式LINEに送りました。トークでご確認ください。' :
+    '申込控えは会場の公式LINEに届きます。しばらく待っても届かない場合は、下のボタンから受け取りを依頼できます。';
   el('retry').hidden = data.delivery === 'accepted';
   el('saved').scrollIntoView({block:'start'});
 }
 async function requestChatReceipt() {
-  if (!savedReceipt || el('retry').disabled) return;
+  if (!receiptId || el('retry').disabled) return;
   el('retry').disabled = true;
   try {
     if (!liff.isInClient() || liff.getContext()?.type !== 'utou' ||
@@ -387,7 +347,7 @@ async function requestChatReceipt() {
       el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEの個別トークで同じリンクを開き、メッセージ送信を許可してください。';
       return;
     }
-    await liff.sendMessages([{type:'text',text:chatPrefix+'GRAND FES 2027 申込控えを受け取る\n'+savedReceipt.id}]);
+    await liff.sendMessages([{type:'text',text:chatPrefix+'GRAND FES 2027 申込控えを受け取る\n'+receiptId}]);
     el('delivery').textContent = '控えの受け取りを依頼しました。公式LINEの個別トークに戻ってご確認ください。';
   } catch (_) {
     el('delivery').textContent = '申込は保存済みです。案内が届いた公式LINEから開き直すと、控えの受け取りを再試行できます。';
@@ -414,7 +374,7 @@ async function load() {
     const requestedAt=Date.now();
     settings = await api('form', undefined, rehearsal);
     if (Number.isFinite(settings.window?.remainingMs)) submitDeadline=requestedAt+settings.window.remainingMs;
-    if (settings.receipt) { showReceipt(settings); return; }
+    if (settings.receipt) { showAccepted(settings); return; }
     const sent = readSent();
     if (sent) { showSubmitted(sent); return; }
     if (settings.window.state === 'before' && Number.isFinite(settings.window.now) &&
@@ -517,17 +477,17 @@ el('confirm').onclick = async () => {
     }
     const {data,error}=await draftRequest;
     if (error) { draftRequest=undefined; throw error; }
-    if (data.receipt) { showReceipt(data); return; }
+    if (data.receipt) { showAccepted(data); return; }
     if (!/^[a-f0-9]{32}$/.test(data.confirmationCode || '')) throw new Error('fes_unavailable');
     await sendCode(data.confirmationCode);
   }
   catch(error) { status(friendly(error),true); }
   finally { el('confirm').disabled=el('edit').disabled=false; el('confirm').textContent='この内容で申し込む'; }
 };
-el('toChat').onclick=()=>liff.closeWindow();
+el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
 el('checkReceipt').onclick=async()=>{
-  el('checkReceipt').disabled=true; el('checkResult').textContent='控えを確認しています…'; el('sendAgain').hidden=true;
-  try { showReceipt(await api('receipt')); }
+  el('checkReceipt').disabled=true; el('checkResult').textContent='受付状況を確認しています…'; el('sendAgain').hidden=true;
+  try { showAccepted(await api('receipt')); }
   catch(error) {
     const missing=error.message==='fes_no_receipt';
     el('checkResult').textContent=missing ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
