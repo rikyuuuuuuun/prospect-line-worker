@@ -51,6 +51,11 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 .park-actions{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:8px 0}
 .park-actions .help{flex:1}.park-actions button{flex:none;font-size:15px}
 #parkingSection{scroll-margin-top:16px}#personalParking{margin-top:16px;padding-top:12px;border-top:1px dashed var(--edge)}
+.receipt-meta{white-space:pre-line;overflow-wrap:anywhere}.receipt-meta strong{display:block;letter-spacing:.03em}
+.receipt-section{margin:16px 0 0;padding-top:12px;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+.receipt-section h3{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px;color:var(--ink)}
+.receipt-section h3 strong{color:var(--red);font-size:1.15em}
+.receipt-section p{margin-top:7px;white-space:pre-line}
 .slip{border-top:4px solid var(--accent)}.actions{display:grid;gap:8px;margin-top:16px}
 #entry,#review,#saved{scroll-margin-top:16px}
 #waiting{border-top:5px solid var(--red);padding:20px;position:relative}
@@ -122,7 +127,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">控えを確認する</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を会場LINEに再送する</button></section>
 <section id="saved" hidden><h2>お申し込みを受け付けました</h2>
-<div class="slip"><pre id="receipt"></pre><div id="personalParking"><p class="help">駐車場</p><strong id="personalResult"></strong><p id="parkingNote" class="help" hidden></p></div></div>
+<div class="slip"><div id="receipt"></div><div id="personalParking"><p class="help">駐車場</p><strong id="personalResult"></strong><p id="parkingNote" class="help" hidden></p></div></div>
 <p id="delivery" class="status" aria-live="polite"></p><button type="button" class="secondary" id="retry" hidden>控えをもう一度リクエストする</button>
 <p class="help">あとから同じLINEアカウントで申込リンクを開くと、この控えを確認できます。変更は所属会場に受付番号をお知らせください。</p></section>
 </div></main>
@@ -335,10 +340,39 @@ function showReceipt(data) {
   status(data.existing ? '受付済みの申込内容を表示しています。' : '');
   const r = data.receipt;
   savedReceipt = r;
-  el('personalResult').textContent = r.parkingLabel || r.parking;
-  el('parkingNote').hidden = !r.parkingNote;
-  el('parkingNote').textContent = r.parkingNote || '';
-  el('receipt').textContent = [r.event, '受付番号　'+r.id, r.school ? '通常練習で使用している小学校名　'+r.school : '', '', ...r.lines, '', ...quantityLines(r)].join('\n');
+  const receipt = el('receipt');
+  const meta = document.createElement('div');
+  meta.className = 'receipt-meta';
+  const number = document.createElement('strong');
+  number.textContent = '受付番号　' + r.id;
+  meta.append(number, r.event + (r.hours ? '\n開催時間　' + r.hours : ''));
+  receipt.replaceChildren(meta);
+  el('personalParking').hidden = Array.isArray(r.sections);
+  if (Array.isArray(r.sections)) {
+    for (const item of r.sections) {
+      const section = document.createElement('section');
+      section.className = 'receipt-section';
+      const heading = document.createElement('h3');
+      const value = document.createElement('strong');
+      value.textContent = item.value;
+      heading.append(item.title, value);
+      section.append(heading);
+      for (const line of item.lines) {
+        const p = document.createElement('p');
+        p.textContent = line;
+        section.append(p);
+      }
+      receipt.append(section);
+    }
+  } else {
+    // Receipts served by an earlier GAS release or stored in the staff preview.
+    const details = document.createElement('pre');
+    details.textContent = [r.school ? '通常練習の小学校　'+r.school : '', ...r.lines, '', ...quantityLines(r)].join('\n');
+    receipt.append(details);
+    el('personalResult').textContent = r.parkingLabel || r.parking;
+    el('parkingNote').hidden = !r.parkingNote;
+    el('parkingNote').textContent = r.parkingNote || '';
+  }
   el('delivery').textContent = data.delivery === 'accepted' ? '公式LINEの個別トークに控えを送信しました。' :
     '申込は保存済みです。案内が届いた公式LINEの個別トークから、控えを受け取れます。';
   el('retry').hidden = data.delivery === 'accepted';
