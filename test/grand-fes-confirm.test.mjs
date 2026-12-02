@@ -31,6 +31,26 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   c.window=c;vm.createContext(c);vm.runInContext(script,c);
   return {get,calls,messages,draft,delivered,run:code=>vm.runInContext(code,c),dom};
 }
+
+test('兄弟を追加しても学校欄は1つで、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
+  const f=fixture();await f.run('load()');f.get('fromOutside').onchange();
+  const children=f.get('children');
+  const school=f.get('school');
+  school.value='みほん小学校';
+  f.get('add').click();f.get('add').click();
+  const boxes=Array.from(children.children);
+  assert.equal(children.querySelectorAll('#school').length,1);
+  assert.equal(children.querySelectorAll('input[type=checkbox]').length,0);
+  boxes[1].querySelector('[name=child]').value='見本 空';
+  boxes[0].querySelector('.remove').click();
+  assert.equal(f.get('school'),school);
+  assert.equal(school.closest('.child'),boxes[1]);
+  assert.equal(school.parentElement.nextElementSibling.querySelector('select').name,'ticket');
+  assert.equal(f.run('order()').school,'みほん小学校');
+  assert.equal(f.run('order()').children[0].name,'見本 空');
+  assert.equal(f.run('order()').children.some(c=>'school' in c),false);
+  f.get('fromVenue').onchange();assert.equal(school.disabled,true);assert.equal(f.run('order()').school,'');
+});
 test('学校名を省いた公式申込は、最終ボタンで照合メッセージを一度だけ送り、本人確認だけでは確定しない',async()=>{
   const f=fixture();await f.run('load()');
   assert.equal(f.get('sourceChoice').hidden,false);
