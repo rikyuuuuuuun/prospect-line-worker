@@ -104,9 +104,11 @@ it('実機テストの台数は同時100件を1回にまとめ、期限切れ後
   const result=await batch;expect(origin).toHaveBeenCalledTimes(1);
   expect(result[0]).not.toHaveProperty('history');
   await read(false);expect(origin).toHaveBeenCalledTimes(1);
-  instance.rehearsalParking={...result[0],checkedAt:Date.now()-9000};
+  instance.rehearsalParking={...result[0],checkedAt:Date.now()-2*60*60*1000};
   await read(true);expect(origin).toHaveBeenCalledTimes(1);
   await read(false);expect(origin).toHaveBeenCalledTimes(2);
+  instance.rehearsalParking={...result[0],checkedAt:Date.now()-25*60*60*1000};
+  await read(true);expect(origin).toHaveBeenCalledTimes(3);
 });
 
 it('本人確認失敗時は台帳へ転送せず、旧GASの応答を受付成功にしない',async()=>{

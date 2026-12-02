@@ -9,7 +9,7 @@ const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
 const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',gender:'女',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
-function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult,init=async()=>{},beforeForm}={}) {
+function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult,init=async()=>{},beforeForm,readParking}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
@@ -25,6 +25,7 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
     const action=url.split('/').at(-1);
     if(action==='parking') {
       parkingCalls.push(JSON.parse(opts.body));
+      if(readParking) return {ok:true,json:()=>readParking(parkingCalls.length)};
       return {ok:true,json:async()=>({ok:true,checkedAt:Date.now(),parkingAvailability:{state:'available',capacity:180,remaining:25}})};
     }
     calls.push([action,JSON.parse(opts.body)]);
@@ -214,6 +215,20 @@ test('台帳・LINEの本人確認を待たず駐車台数を表示し、空き�
   assert.equal(f.calls.length,0);identity.resolve();await opening;
   assert.match(f.get('parkingDetail').textContent,/残り 25台/);
   assert.equal(f.calls[0][1].separateParking,true);
+});
+
+test('時間が経った台数は前回の結果として先に表示し、再集計で満車へ切り替える',async()=>{
+  const live=Promise.withResolvers();
+  const f=fixture({readParking:n=>n===1 ? {ok:true,checkedAt:Date.now()-7200000,refreshNeeded:true,
+    parkingAvailability:{state:'available',remaining:2,capacity:180}} : live.promise});
+  await f.run('load()');
+  assert.equal(f.get('parkingTitle').textContent,'前回の確認結果');
+  assert.match(f.get('parkingDetail').textContent,/残り 2台/);
+  assert.match(f.get('parkingHelp').textContent,/最新/);
+  live.resolve({ok:true,checkedAt:Date.now(),parkingAvailability:{state:'full',remaining:0,capacity:180}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.get('parkingTitle').textContent,'満車');
+  assert.equal(f.get('parkingUpdate').disabled,false);
 });
 
 test('LINEと台帳の応答前に入力でき、古い下書きが届いても入力中の内容を保持する',async()=>{
