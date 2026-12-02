@@ -802,6 +802,7 @@ async function handleGrandFes_(request, env, action) {
       ...(body.includeHistory === true ? {includeHistory:true} : {}),
       ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
       ...(action === 'submit' && body.venueOnly === true ? {venueOnly:true} : {}),
+      ...(action === 'submit' && typeof body.venueLink === 'string' && /^[a-f0-9]{16}$/.test(body.venueLink) ? {venueLink:body.venueLink} : {}),
       ...(action !== 'submit' && body.code !== undefined ? {code:body.code} : {}),
       ...(rehearsal ? {staffRehearsal:true} : {}),
       ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
