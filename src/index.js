@@ -801,6 +801,7 @@ async function handleGrandFes_(request, env, action) {
       source: 'grand_fes_' + action, lineUserId: identity.sub,
       ...(body.includeHistory === true ? {includeHistory:true} : {}),
       ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
+      ...(action === 'submit' && body.venueOnly === true ? {venueOnly:true} : {}),
       ...(action !== 'submit' && body.code !== undefined ? {code:body.code} : {}),
       ...(rehearsal ? {staffRehearsal:true} : {}),
       ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
