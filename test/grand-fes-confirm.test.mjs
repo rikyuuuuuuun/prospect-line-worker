@@ -9,8 +9,8 @@ const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
 const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
-function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',form={},receiptResult}={}) {
-  const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'});
+function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult}={}) {
+  const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
   const draft=Promise.withResolvers(), delivered=Promise.withResolvers(), calls=[], messages=[];
@@ -36,7 +36,7 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
 }
 
 test('兄弟を追加しても学校欄は1つで、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
-  const f=fixture();await f.run('load()');f.get('switchEntry').onclick();
+  const f=fixture();await f.run('load()');
   const children=f.get('children');
   const school=f.get('school'),phone=f.get('contactPhone');phone.value='０９０－００００－００００';
   school.value='みほん小学校';
@@ -54,28 +54,24 @@ test('兄弟を追加しても学校欄は1つで、先頭の子を削除して�
   assert.equal(f.run('order()').school,'みほん小学校');
   assert.equal(f.run('order()').children[0].name,'見本 空');
   assert.equal(f.run('order()').children.some(c=>'school' in c),false);
-  f.get('switchEntry').onclick();assert.equal(school.disabled,false);assert.equal(f.run('order()').school,'みほん小学校');
+  assert.equal(school.disabled,false);assert.equal(f.run('order()').school,'みほん小学校');
 });
-test('学校名付きの公式申込は、最終ボタンで照合メッセージを一度だけ送り、本人確認だけでは確定しない',async()=>{
-  const f=fixture();await f.run('load()');
-  assert.equal(f.get('sourceChoice'),null);assert.equal(f.get('school').required,true);assert.equal(f.get('school').disabled,false);
-  f.dom.document.querySelector('[name=child]').value='見本 花';
-  f.dom.document.querySelector('[name=kana]').value='ミホン ハナ';f.get('school').value='見本小学校';f.get('contactPhone').value=input.phone;
+test('会場別URLから本人確認して二重タップを防ぎ、開いたトークには送信しない',async()=>{
+  const f=fixture({query:'&v=bdbbe49665b70c98'});await f.run('load()');
+  for(const id of ['switchEntry','forwardedReview','useSchool'])assert.equal(f.get(id),null);
+  f.run('restoreInputs('+JSON.stringify(input)+')');
   f.get('entry').onsubmit({preventDefault(){}});
-  assert.equal(f.calls.at(-1)[1].venueOnly,true);
-  assert.equal(f.calls.at(-1)[1].order.school,input.school);assert.match(f.get('summary').textContent,/小学校/);
-  assert.deepEqual(f.calls.map(c=>c[0]),['form','submit']);assert.equal(f.messages.length,0);
-  const done=f.get('confirm').onclick(); await f.get('confirm').onclick();
-  assert.equal(f.get('submitted').hidden,true);
-  f.draft.resolve({ok:true,confirmationCode:code});await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(f.messages.length,1);assert.ok(f.messages[0][0].text.endsWith(code));
-  assert.equal(f.get('submitted').hidden,true);
-  f.delivered.resolve();await done;
-  assert.equal(f.get('submitted').hidden,false);assert.equal(f.get('saved').hidden,true);
-  assert.deepEqual(f.calls.map(c=>c[0]),['form','submit']);
+  assert.equal(f.calls.at(-1)[1].venueLink,'bdbbe49665b70c98');
+  assert.equal(f.calls.at(-1)[1].order.school,input.school);
+  const done=f.get('confirm').onclick();await f.get('confirm').onclick();
+  assert.equal(f.get('submitted').hidden,true);f.draft.resolve({ok:true,confirmationCode:code});await done;
+  assert.deepEqual(f.calls.map(c=>c[0]),['form','submit','confirm']);assert.equal(f.messages.length,0);
+  assert.equal(f.calls.at(-1)[1].expectVenueChat,false);
+  assert.equal(f.get('submitted').hidden,false);
   await f.get('checkReceipt').onclick();assert.match(f.get('checkResult').textContent,/まだ発行/);
-  await f.run('load()');assert.equal(f.get('submitted').hidden,false);assert.equal(f.messages.length,1);
+  await f.run('load()');assert.equal(f.get('submitted').hidden,false);
 });
+
 test('以前のテスト入力を本人の確認画面に復元し、編集せずに同じ照合番号を送れる',async()=>{
   const f=fixture({resume:true,context:'external'});await f.run('load()');
   assert.equal(f.get('review').hidden,false);assert.match(f.get('summary').textContent,/見本 花/);
@@ -84,15 +80,12 @@ test('以前のテスト入力を本人の確認画面に復元し、編集せ�
   f.delivered.resolve();await f.get('confirm').onclick();
   assert.equal(f.get('submitted').hidden,false);assert.deepEqual(f.calls.map(c=>c[0]),['form','confirm']);
 });
-test('公式トークへ送信できないときは手動送信用の番号を表示し、転送の場合は入力を保持して小学校名を求める',async()=>{
-  const f=fixture({resume:true,failChat:true});await f.run('load()');
-  f.get('entry').onsubmit({preventDefault(){}});
-  f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
-  assert.equal(f.get('submitted').hidden,false);assert.equal(f.get('review').hidden,true);
-  assert.equal(f.get('manualVenue').hidden,false);assert.match(f.get('venueMessage').value,/照合番号/);
-  assert.doesNotMatch(f.get('submittedTitle').textContent,/送信しました/);assert.equal(f.calls.some(c=>c[0]==='confirm'),false);
-  f.get('useSchool').onclick();assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').required,true);
-  assert.equal(f.dom.document.querySelector('[name=child]').value,'見本 花');
+test('以前の公式トーク専用下書きは入力を引き継ぎ、新しい受付経路で送る',async()=>{
+  const f=fixture({form:{pendingVenueOrder:{...input,venueOnly:true},confirmationState:'pending'}});
+  f.run('rememberSent('+JSON.stringify({code,at:Date.now(),scoped:true,venueOnly:true})+')');await f.run('load()');
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);
+  f.get('entry').onsubmit({preventDefault(){}});f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
+  assert.equal(f.calls.at(-1)[1].expectVenueChat,false);assert.equal(f.messages.length,0);
 });
 test('キューが受理できない場合は完了表示せず再試行できる',async()=>{
   const f=fixture({resume:true,failConfirm:true,context:'external'});await f.run('load()');await f.get('confirm').onclick();
@@ -100,29 +93,11 @@ test('キューが受理できない場合は完了表示せず再試行でき�
 });
 for(const context of ['utou','group','room','external','unavailable']) test(context+'で転送リンクから本人が申し込み、元のトークには投稿しない',async()=>{
   const f=fixture({resume:true,context});await f.run('load()');
-  if(context==='utou'){
-    f.get('switchEntry').onclick();f.get('entry').onsubmit({preventDefault(){}});
-    f.draft.resolve({ok:true,confirmationCode:code});
-  }
   assert.equal(f.get('school').required,true);
   assert.equal(f.get('review').hidden,false);
   await f.get('confirm').onclick();
   assert.equal(f.get('submitted').hidden,false);assert.equal(f.messages.length,0);
   assert.equal(f.calls.at(-1)[1].expectVenueChat,false);
-});
-
-test('公式の確認画面から転送用に切り替えると、入力を保持し、照合メッセージを送らず学校名付きで再準備する',async()=>{
-  const f=fixture();await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
-  f.get('entry').onsubmit({preventDefault(){}});
-  assert.equal(f.calls.at(-1)[1].venueOnly,true);
-  assert.equal(f.get('forwardedReview').hidden,false);
-  f.get('forwardedReview').onclick();assert.equal(f.get('school').required,true);
-  assert.equal(f.get('children').querySelector('[name=child]').value,input.children[0].name);
-  assert.equal(f.get('festival').value,'1');assert.equal(f.get('parking').checked,true);
-  f.get('entry').onsubmit({preventDefault(){}});
-  assert.equal(f.calls.at(-1)[1].venueOnly,undefined);assert.equal(f.calls.at(-1)[1].order.school,input.school);
-  f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
-  assert.equal(f.messages.length,0);assert.equal(f.calls.at(-1)[1].expectVenueChat,false);
 });
 
 test('会場からの確定を自動照会し、処理中は転送と断定せず、確定時だけ控えを表示する',async()=>{
@@ -133,7 +108,7 @@ test('会場からの確定を自動照会し、処理中は転送と断定せ�
     await f.get('confirm').onclick();f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
     assert.equal(f.calls.at(-1)[0],'receipt');assert.equal(f.calls.at(-1)[1].code,code);
     assert.equal(f.get('saved').hidden,!confirmed);assert.equal(f.get('submitted').hidden,confirmed);
-    assert.equal(f.get('entry').hidden,true);assert.equal(f.messages.length,1);
+    assert.equal(f.get('entry').hidden,true);assert.equal(f.messages.length,0);
   }
 });
 

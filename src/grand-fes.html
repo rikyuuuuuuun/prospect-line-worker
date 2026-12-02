@@ -36,8 +36,7 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 #entry>section>h2,#entry>fieldset>legend,#review>h2,#saved>h2{padding-left:12px;border-left:4px solid var(--red)}
 #entry>fieldset{padding-top:4px}#extraTowels,#parkingSection{border-bottom:1px solid var(--edge);padding-bottom:20px}
 .choice{display:flex;align-items:center;min-height:44px;gap:8px}.choice input{width:19px;height:19px}
-.entry-link{border:0;background:transparent;color:var(--sub);text-decoration:underline;text-underline-offset:3px;padding:8px 0;min-height:44px;font-size:15px;text-align:left}
-#venueMessage{display:block;box-sizing:border-box;width:100%;font:inherit;margin-bottom:8px}
+
 .help{font-size:15px}#quantity{white-space:pre-line;font-variant-numeric:tabular-nums}
 .included-towels{margin:8px 0 12px;padding-left:10px;border-left:3px solid var(--accent);font-weight:600}
 .park-state{--park-ink:#514f48;--park-bg:#f1f0eb;--park-edge:#cecbc1}
@@ -96,7 +95,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <a class="park-state park-jump" id="parkingJump" href="#parkingSection"></a>
 <section><h2>参加するお子さま</h2>
 <p id="childrenHelp" class="help">兄弟・姉妹の参加券は一人ずつ選べます。後日、同じ申込リンクから別のお子さまを追加できます。</p>
-<button type="button" class="entry-link" id="switchEntry" hidden>会場の公式LINE以外からリンクを開いた方はこちら</button>
+
 <button type="button" class="secondary" id="backToHistory" hidden>これまでの申込控えに戻る</button>
 <div class="pair gallery">
 <figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
@@ -123,17 +122,14 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 </form>
 <section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
 <p class="help" id="confirmHelp">このLINEアカウントで申し込みます。控えは会場の公式LINEで受け取れます。</p>
-<button type="button" class="entry-link" id="forwardedReview" hidden>会場の公式LINE以外からリンクを開いた方はこちら</button>
+
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
 <p id="submittedInfo">受付番号・参加券とタオルの枚数・駐車場の結果は、申込控えで確認できます。あとから同じLINEで申込リンクを開くと、控えの確認や別のお子さまの申し込みができます。</p>
-<div id="manualVenue" hidden><p>次の2行をコピーして、練習会場の公式LINEにそのまま送ってください。</p>
-<textarea id="venueMessage" aria-label="公式LINEに送る照合メッセージ" rows="3" readonly></textarea>
-<button type="button" id="copyVenueMessage">照合メッセージをコピー</button></div>
 <p class="help receiptHelp"></p>
 <div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">申込控えを確認する</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を再送する</button>
-<button type="button" class="secondary" id="useSchool" hidden>公式LINE以外からの申込に切り替える</button></section>
+</section>
 <section id="saved" hidden><h2>これまでの申込控え</h2>
 <button type="button" class="primary" id="addOrder" hidden>別のお子さまを申し込む</button>
 <div id="history"></div>
@@ -148,11 +144,10 @@ const liffState = urlParams.get('liff.state') || '';
 const stateParams = new URLSearchParams(liffState.includes('?') ? liffState.slice(liffState.indexOf('?')+1) : liffState);
 const rehearsalInvite = urlParams.get('rehearsal') ?? stateParams.get('rehearsal');
 const rehearsal = rehearsalInvite !== null;
-const chatPrefix = rehearsal ? '【スタッフテスト】' : '';
+const venueLink = urlParams.get('v') || stateParams.get('v');
 const labels = {arena:'タオル付き・A アリーナ',festival:'タオル付き・B フェスティバル',none:'タオルなし'};
-let settings, pending, draftRequest, sentConfirmation, venueChatAvailable = false;
+let settings, pending, draftRequest, sentConfirmation;
 let additional = false;
-let privateChat = false, source = 'outside';
 let submitDeadline, draftDeadline;
 let countdownTimer, receiptTimer, loading = false;
 function status(message, error=false) {
@@ -262,7 +257,7 @@ function order() {
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     ticket:box.querySelector('[name=ticket]').value
   }));
-  return {phone:contactPhone(),school:el('school').value.trim(), ...(source === 'venue' ? {venueOnly:true} : {}),
+  return {phone:contactPhone(),school:el('school').value.trim(),
     children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
     parking:el('parking').checked};
 }
@@ -375,26 +370,6 @@ function showAccepted(data) {
     '申込は確定しています。控えは会場の公式LINEで受け取れます。';
   el('saved').scrollIntoView({block:'start'});
 }
-function chooseSource(value) {
-  source = value;
-  el('switchEntry').hidden = !privateChat;
-  el('switchEntry').textContent = value === 'venue' ? '会場の公式LINE以外からリンクを開いた方はこちら' : '会場の公式LINEからの申込に戻る';
-  el('forwardedReview').hidden = value !== 'venue';
-  el('confirmHelp').textContent = value === 'venue' ? 'このリンクを開いたトークに照合番号を送ります。会場の公式LINEが受け取ると受付が確定します。' :
-    'このLINEアカウントで申し込みます。控えは後から申込リンクを開いて確認できます。';
-  el('confirm').textContent = value === 'venue' ? '公式LINEに送って申し込む' : 'この内容で申し込む';
-  if (el('children').childElementCount) refresh();
-}
-el('switchEntry').onclick = () => {
-  chooseSource(source === 'venue' ? 'outside' : 'venue');
-  status('');
-  if (source === 'outside') el('school').focus();
-};
-el('forwardedReview').onclick = () => {
-  el('edit').onclick();
-  chooseSource('outside');
-  el('school').focus();
-};
 el('addOrder').onclick = async () => {
   if (settings.window.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline)) { await load(); return; }
   additional = true;
@@ -440,19 +415,24 @@ async function load() {
     const sent = sentConfirmation || readSent();
     settings = await api('form', undefined, rehearsal, sent?.scoped ? {code:sent.code} : {});
     if (Number.isFinite(settings.window?.remainingMs)) submitDeadline=requestedAt+settings.window.remainingMs;
-    // LIFF identifies a one-to-one chat but doesn't expose its other participant.
-    // Venue attribution still comes exclusively from the signed message webhook.
-    try { privateChat = liff.isInClient() && liff.getContext?.()?.type === 'utou'; }
-    catch (_) { privateChat = false; }
-    venueChatAvailable = await canSendToChat();
-    chooseSource(privateChat ? 'venue' : 'outside');
     if (settings.receipt && settings.confirmationState !== 'pending') {
       const conflict = settings.confirmationState === 'conflict';
       showAccepted(settings);
       if (conflict) status('今回の追加申込は確定していません。これまでの控えをご確認ください。',true);
       return;
     }
-    if (sent) { if (settings.pendingVenueOrder) pending=settings.pendingVenueOrder; showSubmitted(sent); return; }
+    if (sent && (!sent.venueOnly || settings.window.state !== 'open')) { showSubmitted(sent); return; }
+    if (sent?.venueOnly) {
+      // Older tabs staged an order that required an official chat confirmation.
+      // The server checks the original code first, so an accepted order opens its receipt.
+      rememberSent(null); sentConfirmation=undefined;
+      if (settings.pendingVenueOrder) {
+        additional=Boolean(settings.history?.length);
+        restoreInputs(settings.pendingVenueOrder); renderParking(settings);
+        el('entry').hidden=false; el('review').hidden=true;
+        status('前回の入力を表示しました。内容を確認してお申し込みください。'); return;
+      }
+    }
     if (settings.window.state === 'before' && Number.isFinite(settings.window.now) &&
         Date.parse(settings.window.opensAt) > settings.window.now) {
       showCountdown(Date.parse(settings.window.opensAt), settings.window.now);
@@ -470,9 +450,9 @@ async function load() {
       restoreInputs(draft.order);
       const hadSeparateSchools = draft.order.children.some(c => c.school && c.school !== draft.order.school);
       const needsContactOrQuantity = !draft.order.phone || Math.max(draft.order.extra.arena,draft.order.extra.festival)>10;
-      if (privateChat || !draft.order.school || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity) {
+      if (!draft.order.school || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity || (draft.venueLink || null) !== (venueLink || null)) {
         el('entry').hidden=false; el('review').hidden=true;
-        status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' : privateChat ? '前回の入力内容を表示しました。内容をご確認ください。' :
+        status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' :
           '今回の申込に使う練習先の小学校名をご確認ください。'); return;
       }
       showReview(draft.order, Promise.resolve({data:draft}), requestedAt+draft.remainingMs);
@@ -498,7 +478,7 @@ el('entry').onsubmit = event => {
 };
 function prepareDraft(o) {
   // Opening the review only stages an order. The final button authorizes acceptance.
-  return api('submit',o,false,o.venueOnly ? {venueOnly:true} : {}).then(data=>({data}),error=>({error}));
+  return api('submit',o,false,venueLink ? {venueLink} : {}).then(data=>({data}),error=>({error}));
 }
 function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
   draftRequest = preparation; draftDeadline=validUntil;
@@ -520,12 +500,6 @@ function restoreInputs(o) {
   el('arena').value=String(o.extra.arena); el('festival').value=String(o.extra.festival); el('parking').checked=o.parking; refresh();
 }
 el('edit').onclick = () => { draftRequest=undefined; el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
-async function canSendToChat() {
-  try {
-    return liff.isInClient() && liff.getContext()?.type === 'utou' &&
-      (await liff.permission.query('chat_message.write')).state === 'granted';
-  } catch (_) { return false; }
-}
 function sentStorageKey() {
   const user=liff.getDecodedIDToken?.()?.sub || liff.getContext?.()?.userId;
   return user ? 'gf27-sent:'+ (rehearsal?'test:':'live:') + user : null;
@@ -543,52 +517,26 @@ function readSent() {
   } catch (_) { /* Storage can be unavailable in LINE. */ }
   return null;
 }
-function venueMessage(code) {
-  return chatPrefix+'GRAND FES 2027 申込を送信します\n照合番号 '+code;
-}
-async function sendCode(code, expectVenueChat, venueOnly=false) {
+async function sendCode(code) {
   if (submitDeadline && Date.now() >= submitDeadline) throw new Error('fes_closed');
-  const sent={code,at:Date.now(),expectVenueChat,scoped:true,venueOnly};
-  if (venueOnly) {
-    if (venueChatAvailable) {
-      try { await liff.sendMessages([{type:'text',text:venueMessage(code)}]); }
-      catch (_) { sent.manual=true; }
-    } else { sent.manual=true; }
-    rememberSent(sent); showSubmitted(sent);
-    return;
-  }
-  const data = await api('confirm',undefined,false,{code,expectVenueChat});
+  const data=await api('confirm',undefined,false,{code,expectVenueChat:false});
   if (!data.queued) throw new Error('fes_unavailable');
+  const sent={code,at:Date.now(),scoped:true};
   rememberSent(sent); showSubmitted(sent);
-  if (expectVenueChat) {
-    // Optional venue evidence. The authenticated application is already durable.
-    try { await liff.sendMessages([{type:'text',text:venueMessage(code)}]); }
-    catch (_) { el('checkResult').textContent='申込は送信済みです。控えは上記の方法で受け取れます。'; }
-  }
 }
 function showSubmitted(sent) {
   clearTimeout(receiptTimer);
   sentConfirmation=sent;
   el('review').hidden=el('entry').hidden=el('reload').hidden=el('saved').hidden=true;
   el('submitted').hidden=false; el('sendAgain').hidden=true; el('checkResult').textContent='';
-  el('submittedTitle').textContent=sent.manual ? '公式LINEで申込を完了してください' :
-    sent.venueOnly ? '照合メッセージを送信しました' : '申し込みを送信しました';
-  el('submittedInfo').textContent=sent.venueOnly ? '会場の公式LINEが照合メッセージを受け取ると、受付番号が発行されます。' :
-    '受付番号・参加券とタオルの枚数・駐車場の結果は、申込控えで確認できます。あとから同じLINEで申込リンクを開くと、控えの確認や別のお子さまの申し込みができます。';
-  el('manualVenue').hidden=!sent.manual;
-  el('useSchool').hidden=!sent.venueOnly;
-  el('venueMessage').value=sent.venueOnly ? venueMessage(sent.code) : '';
   status(''); el('submittedTitle').focus(); el('submitted').scrollIntoView({block:'start'});
-  if (sent.venueOnly && !sent.manual) {
-    // Check the signed receipt once. A slow webhook is still a pending venue entry.
-    receiptTimer=setTimeout(()=>{
-      if (sentConfirmation===sent && !document.hidden) checkSubmittedReceipt(false);
-    },10000);
-  }
+  receiptTimer=setTimeout(()=>{
+    if (sentConfirmation===sent && !document.hidden) checkSubmittedReceipt();
+  },10000);
 }
 async function confirmOrder() {
   if (el('confirm').disabled || !pending || sentConfirmation) return;
-  el('confirm').disabled = el('edit').disabled = el('forwardedReview').disabled = true;
+  el('confirm').disabled = el('edit').disabled = true;
   try {
     if (submitDeadline && Date.now()>=submitDeadline) throw new Error('fes_closed');
     if (!draftRequest || Date.now() >= draftDeadline) {
@@ -598,30 +546,14 @@ async function confirmOrder() {
     if (error) { draftRequest=undefined; throw error; }
     if (data.receipt) { showAccepted(data); return; }
     if (!/^[a-f0-9]{32}$/.test(data.confirmationCode || '')) throw new Error('fes_unavailable');
-    await sendCode(data.confirmationCode,pending.venueOnly === true,pending.venueOnly === true);
+    await sendCode(data.confirmationCode);
   }
   catch(error) { status(friendly(error),true); }
-  finally { el('confirm').disabled=el('edit').disabled=el('forwardedReview').disabled=false; }
+  finally { el('confirm').disabled=el('edit').disabled=false; }
 }
 el('confirm').onclick=confirmOrder;
-el('copyVenueMessage').onclick=async()=>{
-  try { await navigator.clipboard.writeText(el('venueMessage').value); el('checkResult').textContent='コピーしました。練習会場の公式LINEに貼り付けて送ってください。'; }
-  catch (_) { el('venueMessage').focus(); el('venueMessage').select(); el('checkResult').textContent='選択された2行をコピーしてください。'; }
-};
-el('useSchool').onclick=()=>{
-  if (settings.window.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline)) { status(friendly(new Error('fes_closed')),true); return; }
-  additional=Boolean(settings.receipt);
-  clearTimeout(receiptTimer);
-  sentConfirmation=undefined; rememberSent(null); draftRequest=undefined;
-  chooseSource('outside');
-  if (pending) restoreInputs(pending);
-  else if (!el('children').childElementCount) addChild();
-  pending=undefined; renderParking(settings);
-  el('submitted').hidden=true; el('entry').hidden=false;
-  status('入力した小学校名をご確認のうえ、もう一度お申し込みください。'); el('school').focus();
-};
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
-async function checkSubmittedReceipt(manual) {
+async function checkSubmittedReceipt() {
   const sent=sentConfirmation;
   if (!sent || el('checkReceipt').disabled) return;
   clearTimeout(receiptTimer);
@@ -635,18 +567,14 @@ async function checkSubmittedReceipt(manual) {
     if (error.message === 'fes_child_registered') { await load(); return; }
     const missing=error.message==='fes_no_receipt';
     el('checkResult').textContent=missing ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
-    if (missing && sent.venueOnly) {
-      if (manual) el('manualVenue').hidden=false;
-      el('checkResult').textContent='受付番号はまだ発行されていません。公式LINEに照合メッセージがある場合は、少し待ってもう一度ご確認ください。';
-    }
     el('sendAgain').hidden=!(missing && !sent.venueOnly && Date.now()-sent.at>=60000);
   } finally { el('checkReceipt').disabled=false; }
 }
-el('checkReceipt').onclick=()=>checkSubmittedReceipt(true);
+el('checkReceipt').onclick=()=>checkSubmittedReceipt();
 el('sendAgain').onclick=async()=>{
   if (!sentConfirmation || el('sendAgain').disabled) return;
   el('sendAgain').disabled=true; el('checkReceipt').disabled=true;
-  try { await sendCode(sentConfirmation.code,sentConfirmation.expectVenueChat === true && venueChatAvailable); }
+  try { await sendCode(sentConfirmation.code); }
   catch(error) { el('checkResult').textContent=friendly(error); }
   finally { el('sendAgain').disabled=el('checkReceipt').disabled=false; }
 };

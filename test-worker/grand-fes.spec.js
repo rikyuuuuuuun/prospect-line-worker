@@ -69,11 +69,13 @@ it('台帳の照会・送信でトークンの本人だけを転送する', asyn
       {ok:true,receipt:{id:'GF27-FIXTURE'},delivery:'accepted'});
   });
   for (const action of ['form','submit','receipt']) {
-    const response = await request('/api/grand-fes/'+action,{idToken:'fixture',lineUserId:'wrong',order:{total:0,phone:'09000000000'}});
+    const response = await request('/api/grand-fes/'+action,{idToken:'fixture',lineUserId:'wrong',venueLink:'bdbbe49665b70c98',route:'untrusted',order:{total:0,phone:'09000000000'}});
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe('no-store');
   }
   expect(calls[1].order.phone).toBe('09000000000');
+  expect(calls.map(c=>c.venueLink)).toEqual([undefined,'bdbbe49665b70c98',undefined]);
+  expect(calls[1].route).not.toBe('untrusted');
   expect(calls.map(c=>c.lineUserId)).toEqual([owner,owner,owner]);
   expect(calls.map(c=>c.source)).toEqual(['grand_fes_form','grand_fes_submit','grand_fes_receipt']);
 });
