@@ -96,7 +96,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <a class="park-state park-jump" id="parkingJump" href="#parkingSection"></a>
 <section><h2>参加するお子さま</h2>
 <p id="childrenHelp" class="help">兄弟・姉妹の参加券は一人ずつ選べます。後日、同じ申込リンクから別のお子さまを追加できます。</p>
-<button type="button" class="entry-link" id="switchEntry" hidden>ご家族から転送された方はこちら</button>
+<button type="button" class="entry-link" id="switchEntry" hidden>会場の公式LINE以外からリンクを開いた方はこちら</button>
 <button type="button" class="secondary" id="backToHistory" hidden>これまでの申込控えに戻る</button>
 <div class="pair gallery">
 <figure><img src="/grand-fes/towel-arena.jpg" alt="A アリーナ柄の公式タオル"><figcaption>A アリーナ</figcaption></figure>
@@ -105,9 +105,9 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <fieldset id="extraTowels"><legend>タオルの追加購入（任意）</legend>
 <p class="help">タオル付き参加券には、選んだ柄のタオルが1枚付きます。</p>
 <p class="included-towels" id="includedTowels"></p>
-<p class="help" id="extraHelp">さらに購入したい枚数を柄ごとに入力してください。追加しない場合は、どちらも0枚のままでお進みください。</p>
-<div class="pair"><label class="field"><span>A アリーナ（枚）</span><input id="arena" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label>
-<label class="field"><span>B フェスティバル（枚）</span><input id="festival" type="number" min="0" max="999" step="1" inputmode="numeric" required value="0"></label></div></fieldset>
+<p class="help" id="extraHelp">追加で購入する枚数を、柄ごとに0〜10枚から選んでください。追加しない場合は、どちらも0枚のままでお進みください。</p>
+<div class="pair"><label class="field"><span>A アリーナ（枚）</span><select id="arena" required><option value="0">0枚</option><option value="1">1枚</option><option value="2">2枚</option><option value="3">3枚</option><option value="4">4枚</option><option value="5">5枚</option><option value="6">6枚</option><option value="7">7枚</option><option value="8">8枚</option><option value="9">9枚</option><option value="10">10枚</option></select></label>
+<label class="field"><span>B フェスティバル（枚）</span><select id="festival" required><option value="0">0枚</option><option value="1">1枚</option><option value="2">2枚</option><option value="3">3枚</option><option value="4">4枚</option><option value="5">5枚</option><option value="6">6枚</option><option value="7">7枚</option><option value="8">8枚</option><option value="9">9枚</option><option value="10">10枚</option></select></label></div></fieldset>
 <fieldset id="parkingSection"><legend>会場の駐車場</legend>
 <div id="parkingBoard" class="park-state park-panel" role="status" aria-live="polite">
 <span id="parkingSign" class="park-sign" aria-hidden="true"></span>
@@ -123,7 +123,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 </form>
 <section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
 <p class="help" id="confirmHelp">このLINEアカウントで申し込みます。控えは会場の公式LINEで受け取れます。</p>
-<button type="button" class="entry-link" id="forwardedReview" hidden>ご家族から転送された方はこちら</button>
+<button type="button" class="entry-link" id="forwardedReview" hidden>会場の公式LINE以外からリンクを開いた方はこちら</button>
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
 <p id="submittedInfo">受付番号・参加券とタオルの枚数・駐車場の結果は、申込控えで確認できます。あとから同じLINEで申込リンクを開くと、控えの確認や別のお子さまの申し込みができます。</p>
@@ -133,7 +133,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <p class="help receiptHelp"></p>
 <div class="actions"><button id="toChat" type="button" class="primary">LINEのトークに戻る</button><button id="checkReceipt" type="button" class="secondary">申込控えを確認する</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を再送する</button>
-<button type="button" class="secondary" id="useSchool" hidden>転送されたリンクから、小学校名を記入して申し込む</button></section>
+<button type="button" class="secondary" id="useSchool" hidden>公式LINE以外からの申込に切り替える</button></section>
 <section id="saved" hidden><h2>これまでの申込控え</h2>
 <button type="button" class="primary" id="addOrder" hidden>別のお子さまを申し込む</button>
 <div id="history"></div>
@@ -201,6 +201,7 @@ function friendly(error) {
   if (error.message === 'fes_invite') return 'スタッフに案内された実機テスト用のリンクを開き直してください。';
   const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
     fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、練習会場のスタッフにお問い合わせください。',
+    fes_phone:'当日連絡のつく電話番号を、市外局番または国番号から入力してください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
@@ -221,7 +222,9 @@ function addChild() {
     '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
     (!el('children').childElementCount ?
       '<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" placeholder="小学校名を入力" required></label>' : '')+
-    '<label class="field"><span>参加券</span><select name="ticket" required></select></label>';
+    '<label class="field"><span>参加券</span><select name="ticket" required></select></label>'+
+    (!el('children').childElementCount ?
+      '<label class="field"><span>当日連絡のつく電話番号</span><input id="contactPhone" type="tel" autocomplete="tel" maxlength="40" required><small class="help">保護者の番号を1つご記入ください。ハイフンは省略できます。</small></label>' : '');
   const kana = box.querySelector('[name=kana]');
   kana.oninput = () => {
     const value = normalizeKana(kana.value);
@@ -245,9 +248,13 @@ function removeChild(box) {
   if (box === list.firstElementChild && box.nextElementSibling) {
     const nextTicket = box.nextElementSibling.querySelector('[name=ticket]').parentElement;
     nextTicket.before(el('school').parentElement);
+    nextTicket.after(el('contactPhone').parentElement);
   }
   box.remove();
   refresh();
+}
+function contactPhone() {
+  return el('contactPhone').value.normalize('NFKC').replace(/[\s()‐‑‒–—―ー−-]/g,'');
 }
 function order() {
   const children = Array.from(el('children').children, box => ({
@@ -256,7 +263,7 @@ function order() {
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     ticket:box.querySelector('[name=ticket]').value
   }));
-  return {school:source === 'outside' ? el('school').value.trim() : '', ...(source === 'venue' ? {venueOnly:true} : {}),
+  return {phone:contactPhone(),school:source === 'outside' ? el('school').value.trim() : '', ...(source === 'venue' ? {venueOnly:true} : {}),
     children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
     parking:el('parking').checked};
 }
@@ -375,10 +382,10 @@ function showAccepted(data) {
 function chooseSource(value) {
   source = value;
   el('switchEntry').hidden = !privateChat;
-  el('switchEntry').textContent = value === 'venue' ? 'ご家族から転送された方はこちら' : '会場の公式LINEからの申込に戻る';
+  el('switchEntry').textContent = value === 'venue' ? '会場の公式LINE以外からリンクを開いた方はこちら' : '会場の公式LINEからの申込に戻る';
   el('forwardedReview').hidden = value !== 'venue';
   el('confirmHelp').textContent = value === 'venue' ? 'このリンクを開いたトークに照合番号を送ります。会場の公式LINEが受け取ると受付が確定します。' :
-    'このLINEアカウントで申し込みます。ご家族とのトークにメッセージは送信されません。';
+    '練習会場の確認のため、通常練習で使用している小学校名をご記入ください。';
   el('confirm').textContent = value === 'venue' ? '公式LINEに送って申し込む' : 'この内容で申し込む';
   if (el('children').childElementCount) refresh();
 }
@@ -400,6 +407,7 @@ el('addOrder').onclick = async () => {
   el('parking').checked = false;
   addChild();
   el('school').value = settings.history[0].school || '';
+  el('contactPhone').value = settings.contactPhone || '';
   el('childrenHelp').textContent = '今回追加するお子さまだけを入力してください。受付番号と控えは、先のお申し込みとは別に発行します。';
   el('backToHistory').hidden = false;
   renderParking(settings);
@@ -465,9 +473,10 @@ async function load() {
       const draft = settings.resumeDraft;
       restoreInputs(draft.order);
       const hadSeparateSchools = draft.order.children.some(c => c.school && c.school !== draft.order.school);
-      if (privateChat || draft.order.venueOnly || hadSeparateSchools) {
+      const needsContactOrQuantity = !draft.order.phone || Math.max(draft.order.extra.arena,draft.order.extra.festival)>10;
+      if (privateChat || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity) {
         el('entry').hidden=false; el('review').hidden=true;
-        status(privateChat ? '前回の入力内容を表示しました。内容をご確認ください。' :
+        status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' : privateChat ? '前回の入力内容を表示しました。内容をご確認ください。' :
           '今回の申込に使う練習先の小学校名をご確認ください。'); return;
       }
       showReview(draft.order, Promise.resolve({data:draft}), requestedAt+draft.remainingMs);
@@ -484,6 +493,10 @@ el('add').onclick = () => addChild().querySelector('input').focus();
 el('entry').onsubmit = event => {
   event.preventDefault();
   const o = order();
+  if (!/^(?:0\d{9,10}|\+[1-9]\d{7,14})$/.test(o.phone)) {
+    status('当日連絡のつく電話番号を、市外局番または国番号から入力してください。',true);
+    el('contactPhone').focus(); return;
+  }
   if ((source === 'outside' && !o.school) || o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
   showReview(o, prepareDraft(o));
 };
@@ -494,7 +507,7 @@ function prepareDraft(o) {
 function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
   draftRequest = preparation; draftDeadline=validUntil;
   const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]);
-  el('summary').textContent = [...(o.school ? ['通常練習で使用している小学校名　'+o.school,''] : []),...lines,'',...quantityLines(o),'',
+  el('summary').textContent = [...(o.school ? ['通常練習で使用している小学校名　'+o.school,''] : []),...lines,'','当日連絡のつく電話番号　'+o.phone,'',...quantityLines(o),'',
     '駐車場　'+(el('parking').disabled ? el('parkingHelp').textContent :
       o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
@@ -507,7 +520,8 @@ function restoreInputs(o) {
     box.querySelector('[name=child]').value=child.name;
   });
   el('school').value = o.school || '';
-  el('arena').value=o.extra.arena; el('festival').value=o.extra.festival; el('parking').checked=o.parking; refresh();
+  el('contactPhone').value = o.phone || '';
+  el('arena').value=String(o.extra.arena); el('festival').value=String(o.extra.festival); el('parking').checked=o.parking; refresh();
 }
 el('edit').onclick = () => { draftRequest=undefined; el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
 async function canSendToChat() {

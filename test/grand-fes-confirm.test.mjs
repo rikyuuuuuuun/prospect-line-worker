@@ -7,7 +7,7 @@ import {Window} from 'happy-dom';
 const html=await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8');
 const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
-const input={school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',ticket:'arena'}],
+const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
 function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',form={},receiptResult}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'});
@@ -38,7 +38,7 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
 test('兄弟を追加しても学校欄は1つで、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
   const f=fixture();await f.run('load()');f.get('switchEntry').onclick();
   const children=f.get('children');
-  const school=f.get('school');
+  const school=f.get('school'),phone=f.get('contactPhone');phone.value='０９０－００００－００００';
   school.value='みほん小学校';
   f.get('add').click();f.get('add').click();
   const boxes=Array.from(children.children);
@@ -46,6 +46,8 @@ test('兄弟を追加しても学校欄は1つで、先頭の子を削除して�
   assert.equal(children.querySelectorAll('input[type=checkbox]').length,0);
   boxes[1].querySelector('[name=child]').value='見本 空';
   boxes[0].querySelector('.remove').click();
+  assert.equal(children.querySelectorAll('input[type=tel]').length,1);assert.equal(phone.closest('.child'),boxes[1]);
+  assert.equal(phone.parentElement.previousElementSibling.querySelector('select').name,'ticket');assert.equal(f.run('order()').phone,input.phone);
   assert.equal(f.get('school'),school);
   assert.equal(school.closest('.child'),boxes[1]);
   assert.equal(school.parentElement.nextElementSibling.querySelector('select').name,'ticket');
@@ -58,7 +60,7 @@ test('学校名を省いた公式申込は、最終ボタンで照合メッセ�
   const f=fixture();await f.run('load()');
   assert.equal(f.get('sourceChoice'),null);assert.equal(f.get('school').disabled,true);
   f.dom.document.querySelector('[name=child]').value='見本 花';
-  f.dom.document.querySelector('[name=kana]').value='ミホン ハナ';f.get('school').value='見本小学校';
+  f.dom.document.querySelector('[name=kana]').value='ミホン ハナ';f.get('school').value='見本小学校';f.get('contactPhone').value=input.phone;
   f.get('entry').onsubmit({preventDefault(){}});
   assert.equal(f.calls.at(-1)[1].venueOnly,true);
   assert.equal(f.calls.at(-1)[1].order.school,'');assert.doesNotMatch(f.get('summary').textContent,/小学校/);
@@ -152,11 +154,11 @@ test('受付済み画面は本人の公式LINEで使える受取キーワード�
 test('過去の控えから別のお子さまだけを申し込み、確定待ちの間は前の受付番号を流用しない',async()=>{
   const receipt={id:'TEST-GF27-001',school:input.school,children:input.children,parking:'確保',parkingLabel:'1台確保',
     sections:[{title:'参加券',value:'1枚',lines:['見本 花　タオル付き']}]};
-  const form={receipt,history:[receipt],delivery:'accepted'};
+  const form={receipt,contactPhone:input.phone,history:[receipt],delivery:'accepted'};
   const f=fixture({context:'external',form});await f.run('load()');
   assert.match(f.get('history').textContent,/見本 花.*受付番号 TEST-GF27-001/);
   assert.equal(f.get('addOrder').hidden,false);await f.get('addOrder').onclick();
-  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);assert.equal(f.get('contactPhone').value,input.phone);
   assert.equal(f.get('children').querySelector('[name=child]').value,'');assert.equal(f.get('festival').value,'0');
   assert.equal(f.get('parking').disabled,true);await f.get('parkingUpdate').onclick();
   assert.equal(f.get('entry').hidden,false);f.get('backToHistory').onclick();
