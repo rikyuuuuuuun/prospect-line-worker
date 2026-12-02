@@ -6,6 +6,11 @@ const confirmation = /^(【スタッフテスト】)?GRAND FES 2027 申込を送
 // Only verified, single-confirmation envelopes take the batch path.
 // Mixed envelopes still pass through the original dispatcher in order.
 export function grandFesConfirmation(item, routes) {
+  if (item?.v === 2 && item.kind === 'grand_fes_confirm' && /^U[\da-f]{32}$/i.test(item.user) &&
+      /^[a-f0-9]{32}$/.test(item.code) && Number.isSafeInteger(item.at) && item.at > 0 &&
+      typeof item.test === 'boolean' && typeof item.expectVenueChat === 'boolean') {
+    return {route:null,user:item.user,code:item.code,at:item.at,test:item.test,expectVenueChat:item.expectVenueChat};
+  }
   if (item?.v !== 1 || !Object.hasOwn(routes, item.route) || typeof item.body !== 'string') return null;
   let events;
   try { events = JSON.parse(item.body).events; } catch { return null; }
@@ -18,7 +23,9 @@ export function grandFesConfirmation(item, routes) {
 }
 
 async function batchCall(env, forward, source, entries) {
-  const result = await forward(env, entries[0].route, JSON.stringify({source,entries}), 1);
+  // The GAS gateway needs an active transport route, even for a venue-independent
+  // confirmation. Only the per-entry signed route is used for venue attribution.
+  const result = await forward(env, entries[0].route || 'a/saitama-shibakawa', JSON.stringify({source,entries}), 1);
   if (!result?.ok || !Array.isArray(result.receipts)) throw new Error('fes_batch_unconfirmed');
   return result.receipts;
 }

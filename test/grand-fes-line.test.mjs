@@ -29,4 +29,10 @@ test('venue receipt uses LINE credentials for the signed venue and only the regi
   assert.deepEqual(await handleVenueLine('send',body,env,routes,async()=>({ok:false})),{ok:false});
   assert.deepEqual(await handleVenueLine('send',body,env,routes,async()=>({ok:true,id,sent:true})),{ok:true});
   assert.equal(issued,before);assert.equal(sent,3);
+  status=200;
+  const request={...body,user:to,eventId:'signed-request'};
+  assert.deepEqual(await handleVenueLine('requested',request,env,routes,async(_env,r,p)=>{
+    assert.equal(r,route);assert.deepEqual(JSON.parse(p),{source:'grand_fes_requested_details',id,user:to,eventId:'signed-request'});
+    return {ok:true,id,to,text,retryKey};
+  }),{ok:true});
 });
