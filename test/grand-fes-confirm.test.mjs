@@ -75,6 +75,19 @@ test('会場別URLから本人確認して二重タップを防ぎ、開いた�
   await f.run('load()');assert.equal(f.get('submitted').hidden,false);
 });
 
+test('参加券1枚と受取タオルを分け、券付き・追加の合計だけを受取枚数に表示する',async()=>{
+  const f=fixture();await f.run('load()');
+  for(const [ticket,arena,festival,included,extra] of [['arena',1,0,1,1],['none',0,0,0,0],['festival',0,0,1,0],['none',10,10,0,20]]) {
+    const order=structuredClone(input);order.children[0].ticket=ticket;order.extra={arena,festival};
+    f.run('renderOrderReview('+JSON.stringify(order)+')');
+    assert.equal(f.get('reviewTickets').textContent,'参加券 1枚');
+    assert.ok(f.get('reviewTickets').closest('.review-participants'));
+    assert.equal(f.get('reviewTowelTotal').textContent,'合計'+(included+extra)+'枚');
+    assert.equal(f.get('reviewTowelBreakdown').hidden,included+extra===0);
+    assert.equal(f.get('reviewIncluded').textContent,'参加券に含まれる'+included+'枚');
+    assert.equal(f.get('reviewExtra').textContent,'追加購入'+extra+'枚');
+  }
+});
 test('性別が未入力の旧下書きは、名前と券種を復元して性別の選択から再開する',async()=>{
   const oldInput=structuredClone(input);delete oldInput.children[0].gender;
   const f=fixture({form:{resumeDraft:{order:oldInput,confirmationCode:code,remainingMs:180000}}});
