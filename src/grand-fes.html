@@ -73,6 +73,24 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
 .error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 [hidden]{display:none!important}
+.review-summary>section{padding:16px 0;border-bottom:1px solid var(--edge)}
+.review-summary h3,.review-parking h3{margin:0 0 8px;font-size:1rem}
+.review-summary p,.review-summary ul,.review-parking p{margin:0}
+.review-summary ul{list-style:none;padding:0}
+#reviewChildren li+li{margin-top:12px}
+#reviewChildren strong,#reviewChildren span{display:block;overflow-wrap:anywhere}
+#reviewChildren span{font-size:.95rem}
+#reviewQuantities li+li{margin-top:6px}
+.review-parking{padding:16px;margin:18px 0;background:#fff5da;border:2px solid #886000;border-radius:8px;color:#382803}
+.review-parking strong{display:block;font-size:1.16rem;margin-bottom:4px}
+#parkingDialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--edge);border-top:5px solid #9b6c00;border-radius:12px;background:#fff;color:#241f1a}
+#parkingDialog:not([open]){display:none}
+#parkingDialog::backdrop{background:rgb(20 17 12 / .58)}
+#parkingDialog h2{font-size:1.22rem;line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere}
+#parkingDialog p{margin:0 0 18px}
+.dialog-actions{display:grid;gap:8px}
+.dialog-actions button{width:100%;min-height:46px}
+
 </style>
 <script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 </head>
@@ -120,10 +138,31 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <p class="help">確認画面に進むと入力内容を一時保存します。申込と駐車場の受付は、次の画面から送信した時点で始まります。</p>
 <div class="actions"><button class="primary" type="submit">申込内容を確認する</button></div>
 </form>
-<section id="review" hidden><h2>申込内容の確認</h2><div class="slip"><pre id="summary"></pre></div>
+<section id="review" hidden aria-labelledby="reviewHeading">
+<h2 id="reviewHeading" tabindex="-1">申込内容の最終確認</h2>
+<p>この内容でよろしいですか？ お子さまごとの参加券と、受け取るタオルの枚数をご確認ください。</p>
+<div class="review-summary" id="summary">
+  <section><h3>参加するお子さま・参加券</h3><ul id="reviewChildren"></ul></section>
+  <section><h3>参加券・タオルの枚数</h3><ul id="reviewQuantities"></ul></section>
+  <section><h3>当日連絡のつく電話番号</h3><p id="reviewPhone"></p></section>
+</div>
+<section class="review-parking" aria-labelledby="parkingReviewHeading">
+  <h3 id="parkingReviewHeading">会場の駐車場</h3>
+  <strong id="reviewParkingChoice"></strong><p id="reviewParkingNote"></p>
+</section>
+
 <p class="help" id="confirmHelp">このLINEアカウントで申し込みます。控えは会場の公式LINEで受け取れます。</p>
 
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
+<dialog id="parkingDialog" aria-labelledby="parkingQuestion" aria-describedby="parkingExplanation">
+  <h2 id="parkingQuestion" tabindex="-1"></h2><p id="parkingExplanation"></p>
+  <div class="dialog-actions">
+    <button type="button" class="primary" id="parkingSubmit"></button>
+    <button type="button" id="parkingChange">駐車場を選び直す</button>
+    <button type="button" id="parkingBack">確認画面に戻る</button>
+  </div>
+</dialog>
+
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
 <p id="submittedInfo">受付番号・参加券とタオルの枚数・駐車場の結果は、申込控えで確認できます。あとから同じLINEで申込リンクを開くと、控えの確認や別のお子さまの申し込みができます。</p>
 <p class="help receiptHelp"></p>
@@ -194,7 +233,7 @@ function showCountdown(opensAt, now) {
 }
 function friendly(error) {
   if (error.message === 'fes_invite') return 'スタッフに案内された実機テスト用のリンクを開き直してください。';
-  const messages = {fes_closed:'受付期間外です。',fes_input:'小学校名、お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
+  const messages = {fes_closed:'受付期間外です。',fes_input:'お子さまの氏名・学年、参加券、追加枚数をご確認ください。',
     fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、練習会場のスタッフにお問い合わせください。',
     fes_phone:'当日連絡のつく電話番号を、市外局番または国番号から入力してください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
@@ -216,8 +255,6 @@ function addChild() {
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
     '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>'+
-    (!el('children').childElementCount ?
-      '<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" placeholder="小学校名を入力" required></label>' : '')+
     (!el('children').childElementCount ?
       '<label class="field"><span>当日連絡のつく電話番号</span><input id="contactPhone" type="tel" autocomplete="tel" maxlength="40" required><small class="help">ハイフンは省略できます。</small></label>' : '');
   const kana = box.querySelector('[name=kana]');
@@ -242,7 +279,7 @@ function removeChild(box) {
   const list = el('children');
   if (box === list.firstElementChild && box.nextElementSibling) {
     const nextTicket = box.nextElementSibling.querySelector('[name=ticket]').parentElement;
-    nextTicket.after(el('school').parentElement,el('contactPhone').parentElement);
+    nextTicket.after(el('contactPhone').parentElement);
   }
   box.remove();
   refresh();
@@ -257,7 +294,7 @@ function order() {
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     ticket:box.querySelector('[name=ticket]').value
   }));
-  return {phone:contactPhone(),school:el('school').value.trim(),
+  return {phone:contactPhone(),
     children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
     parking:el('parking').checked};
 }
@@ -377,7 +414,7 @@ el('addOrder').onclick = async () => {
   el('arena').value = el('festival').value = '0';
   el('parking').checked = false;
   addChild();
-  el('school').value = settings.history[0].school || '';
+
   el('contactPhone').value = settings.contactPhone || '';
   el('childrenHelp').textContent = '今回追加するお子さまだけを入力してください。受付番号と控えは、先のお申し込みとは別に発行します。';
   el('backToHistory').hidden = false;
@@ -448,12 +485,11 @@ async function load() {
     if (settings.resumeDraft) {
       const draft = settings.resumeDraft;
       restoreInputs(draft.order);
-      const hadSeparateSchools = draft.order.children.some(c => c.school && c.school !== draft.order.school);
       const needsContactOrQuantity = !draft.order.phone || Math.max(draft.order.extra.arena,draft.order.extra.festival)>10;
-      if (!draft.order.school || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity || (draft.venueLink || null) !== (venueLink || null)) {
+      if (draft.order.venueOnly || needsContactOrQuantity || (draft.venueLink || null) !== (venueLink || null)) {
         el('entry').hidden=false; el('review').hidden=true;
         status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' :
-          '今回の申込に使う練習先の小学校名をご確認ください。'); return;
+          '前回の入力を表示しました。今回申し込む内容をご確認ください。'); return;
       }
       showReview(draft.order, Promise.resolve({data:draft}), requestedAt+draft.remainingMs);
       status('前回の入力内容を表示しました。内容を確認して送信してください。');
@@ -463,6 +499,55 @@ async function load() {
   } catch (error) { status(friendly(error),true); el('reload').hidden=false; }
   finally { loading=false; }
 }
+function parkingReview(order) {
+  const previous=el('parking').disabled && settings.history?.find(r=>['確保','キャンセル待ち'].includes(r.parking));
+  if (previous) return {choice:'先の申込で'+(previous.parking==='確保'?'1台確保済み':'キャンセル待ち登録済み'),note:'今回は駐車枠を追加しません。先の受付番号は '+previous.id+' です。',submit:'駐車枠を追加せず申し込む',previous:true};
+  if (!order.parking) return {choice:'希望しない',note:'今回は会場の駐車場を申し込みません。',submit:'駐車場なしで申し込む'};
+  if (settings.parkingFull || ['full','priority','waiting'].includes(settings.parkingAvailability?.state)) return {choice:'キャンセル待ちを希望する',note:'現在、駐車場は満車または先にお待ちの方がいます。駐車場の受付結果は申込控えでご確認ください。',submit:'キャンセル待ちを希望して申し込む'};
+  return {choice:'1台希望する',note:'送信時に満車の場合はキャンセル待ちになります。駐車場の受付結果は申込控えでご確認ください。',submit:'駐車場を1台希望して申し込む'};
+}
+function renderOrderReview(order) {
+  const children=el('reviewChildren'), quantities=el('reviewQuantities');
+  children.replaceChildren(); quantities.replaceChildren();
+  for(const c of order.children) {
+    const item=document.createElement('li'), name=document.createElement('strong'), ticket=document.createElement('span');
+    name.textContent=c.name+'（'+c.kana+'）';
+    ticket.textContent=c.grade+(c.gradeDetail?'（'+c.gradeDetail+'）':'')+'　／　'+labels[c.ticket];
+    item.append(name,ticket); children.append(item);
+  }
+  for(const line of quantityLines(order)) {
+    const item=document.createElement('li'); item.textContent=line; quantities.append(item);
+  }
+  el('reviewPhone').textContent=order.phone;
+  const parking=parkingReview(order);
+  el('reviewParkingChoice').textContent=parking.choice;
+  el('reviewParkingNote').textContent=parking.note;
+}
+function openParkingConfirmation() {
+  const dialog=el('parkingDialog');
+  if(!pending || el('confirm').disabled || el('review').hidden || dialog.open) return;
+  const parking=parkingReview(pending);
+  el('parkingQuestion').textContent='駐車場は「'+parking.choice+'」でよろしいですか？';
+  el('parkingExplanation').textContent=parking.note;
+  el('parkingSubmit').textContent=parking.submit;
+  el('parkingChange').hidden=Boolean(parking.previous);
+  dialog.showModal(); el('parkingQuestion').focus();
+}
+function closeParkingConfirmation() {
+  const dialog=el('parkingDialog');
+  if(dialog.open) dialog.close();
+}
+el('parkingBack').onclick=()=>{closeParkingConfirmation();el('confirm').focus();};
+el('parkingChange').onclick=()=>{
+  closeParkingConfirmation(); el('edit').click();
+  el('parking').focus(); el('parkingSection').scrollIntoView({block:'center'});
+};
+el('parkingSubmit').onclick=()=>{
+  if(!el('parkingDialog').open) return;
+  closeParkingConfirmation();return confirmOrder();
+};
+el('confirm').onclick=openParkingConfirmation;
+
 el('entry').oninput = () => { if (el('status').classList.contains('error')) status(''); refresh(); };
 el('entry').onchange = refresh;
 el('add').onclick = () => addChild().querySelector('input').focus();
@@ -473,7 +558,7 @@ el('entry').onsubmit = event => {
     status('当日連絡のつく電話番号を、市外局番または国番号から入力してください。',true);
     el('contactPhone').focus(); return;
   }
-  if (!o.school || o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
+  if (o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
   showReview(o, prepareDraft(o));
 };
 function prepareDraft(o) {
@@ -482,11 +567,8 @@ function prepareDraft(o) {
 }
 function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
   draftRequest = preparation; draftDeadline=validUntil;
-  const lines = o.children.map(c => childDescription(c,o.school)+'\n　'+labels[c.ticket]);
-  el('summary').textContent = [...(o.school ? ['通常練習で使用している小学校名　'+o.school,''] : []),...lines,'','当日連絡のつく電話番号　'+o.phone,'',...quantityLines(o),'',
-    '駐車場　'+(el('parking').disabled ? el('parkingHelp').textContent :
-      o.parking ? (settings.parkingFull ? 'キャンセル待ちを希望' : '1台希望（満車時はキャンセル待ち）') : '希望なし')].join('\n');
-  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('review').scrollIntoView({block:'start'});
+  renderOrderReview(o);
+  pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('reviewHeading').focus(); el('review').scrollIntoView({block:'start'});
 }
 function restoreInputs(o) {
   el('children').replaceChildren();
@@ -495,7 +577,7 @@ function restoreInputs(o) {
     for(const key of ['kana','grade','gradeDetail','ticket']) box.querySelector('[name='+key+']').value=child[key] || '';
     box.querySelector('[name=child]').value=child.name;
   });
-  el('school').value = o.school || '';
+
   el('contactPhone').value = o.phone || '';
   el('arena').value=String(o.extra.arena); el('festival').value=String(o.extra.festival); el('parking').checked=o.parking; refresh();
 }
@@ -551,7 +633,7 @@ async function confirmOrder() {
   catch(error) { status(friendly(error),true); }
   finally { el('confirm').disabled=el('edit').disabled=false; }
 }
-el('confirm').onclick=confirmOrder;
+
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
 async function checkSubmittedReceipt() {
   const sent=sentConfirmation;

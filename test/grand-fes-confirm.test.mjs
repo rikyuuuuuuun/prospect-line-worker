@@ -35,26 +35,26 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   return {get,calls,messages,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck()};
 }
 
-test('兄弟を追加しても学校欄は1つで、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
+function submitReviewed(f) {
+  f.get('confirm').click();
+  return f.get('parkingSubmit').onclick();
+}
+test('兄弟を追加しても学校欄はなく、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
   const f=fixture();await f.run('load()');
   const children=f.get('children');
-  const school=f.get('school'),phone=f.get('contactPhone');phone.value='０９０－００００－００００';
-  school.value='みほん小学校';
+  const phone=f.get('contactPhone');phone.value='０９０－００００－００００';
   f.get('add').click();f.get('add').click();
   const boxes=Array.from(children.children);
-  assert.equal(children.querySelectorAll('#school').length,1);
+  assert.equal(children.querySelectorAll('#school').length,0);
   assert.equal(children.querySelectorAll('input[type=checkbox]').length,0);
   boxes[1].querySelector('[name=child]').value='見本 空';
   boxes[0].querySelector('.remove').click();
   assert.equal(children.querySelectorAll('input[type=tel]').length,1);assert.equal(phone.closest('.child'),boxes[1]);
-  assert.equal(phone.parentElement.previousElementSibling,school.parentElement);assert.equal(f.run('order()').phone,input.phone);
-  assert.equal(f.get('school'),school);
-  assert.equal(school.closest('.child'),boxes[1]);
-  assert.equal(school.parentElement.previousElementSibling.querySelector('select').name,'ticket');
-  assert.equal(f.run('order()').school,'みほん小学校');
+  assert.equal(phone.parentElement.previousElementSibling.querySelector('select').name,'ticket');
+  assert.equal(f.run('order()').phone,input.phone);
+  assert.equal('school' in f.run('order()'),false);
   assert.equal(f.run('order()').children[0].name,'見本 空');
   assert.equal(f.run('order()').children.some(c=>'school' in c),false);
-  assert.equal(school.disabled,false);assert.equal(f.run('order()').school,'みほん小学校');
 });
 test('会場別URLから本人確認して二重タップを防ぎ、開いたトークには送信しない',async()=>{
   const f=fixture({query:'&v=bdbbe49665b70c98'});await f.run('load()');
@@ -62,8 +62,8 @@ test('会場別URLから本人確認して二重タップを防ぎ、開いた�
   f.run('restoreInputs('+JSON.stringify(input)+')');
   f.get('entry').onsubmit({preventDefault(){}});
   assert.equal(f.calls.at(-1)[1].venueLink,'bdbbe49665b70c98');
-  assert.equal(f.calls.at(-1)[1].order.school,input.school);
-  const done=f.get('confirm').onclick();await f.get('confirm').onclick();
+  assert.equal(f.calls.at(-1)[1].order.school,undefined);
+  const done=submitReviewed(f);await submitReviewed(f);
   assert.equal(f.get('submitted').hidden,true);f.draft.resolve({ok:true,confirmationCode:code});await done;
   assert.deepEqual(f.calls.map(c=>c[0]),['form','submit','confirm']);assert.equal(f.messages.length,0);
   assert.equal(f.calls.at(-1)[1].expectVenueChat,false);
@@ -75,27 +75,27 @@ test('会場別URLから本人確認して二重タップを防ぎ、開いた�
 test('以前のテスト入力を本人の確認画面に復元し、編集せずに同じ照合番号を送れる',async()=>{
   const f=fixture({resume:true,context:'external'});await f.run('load()');
   assert.equal(f.get('review').hidden,false);assert.match(f.get('summary').textContent,/見本 花/);
-  assert.equal(f.get('school').value,input.school);assert.equal(f.get('festival').value,'1');
+  assert.equal(f.get('school'),null);assert.equal(f.get('festival').value,'1');
   assert.equal(f.calls[0][1].resumeDraft,true);assert.equal(f.messages.length,0);
-  f.delivered.resolve();await f.get('confirm').onclick();
+  f.delivered.resolve();await submitReviewed(f);
   assert.equal(f.get('submitted').hidden,false);assert.deepEqual(f.calls.map(c=>c[0]),['form','confirm']);
 });
 test('以前の公式トーク専用下書きは入力を引き継ぎ、新しい受付経路で送る',async()=>{
   const f=fixture({form:{pendingVenueOrder:{...input,venueOnly:true},confirmationState:'pending'}});
   f.run('rememberSent('+JSON.stringify({code,at:Date.now(),scoped:true,venueOnly:true})+')');await f.run('load()');
-  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);
-  f.get('entry').onsubmit({preventDefault(){}});f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school'),null);
+  f.get('entry').onsubmit({preventDefault(){}});f.draft.resolve({ok:true,confirmationCode:code});await submitReviewed(f);
   assert.equal(f.calls.at(-1)[1].expectVenueChat,false);assert.equal(f.messages.length,0);
 });
 test('キューが受理できない場合は完了表示せず再試行できる',async()=>{
-  const f=fixture({resume:true,failConfirm:true,context:'external'});await f.run('load()');await f.get('confirm').onclick();
+  const f=fixture({resume:true,failConfirm:true,context:'external'});await f.run('load()');await submitReviewed(f);
   assert.equal(f.get('submitted').hidden,true);assert.equal(f.get('review').hidden,false);assert.equal(f.messages.length,0);
 });
 for(const context of ['utou','group','room','external','unavailable']) test(context+'で転送リンクから本人が申し込み、元のトークには投稿しない',async()=>{
   const f=fixture({resume:true,context});await f.run('load()');
-  assert.equal(f.get('school').required,true);
+  assert.equal(f.get('school'),null);
   assert.equal(f.get('review').hidden,false);
-  await f.get('confirm').onclick();
+  await submitReviewed(f);
   assert.equal(f.get('submitted').hidden,false);assert.equal(f.messages.length,0);
   assert.equal(f.calls.at(-1)[1].expectVenueChat,false);
 });
@@ -105,7 +105,7 @@ test('会場からの確定を自動照会し、処理中は転送と断定せ�
     const f=fixture({receiptResult:confirmed?{ok:true,receipt:{id:'TEST-GF27-001'},history:[]}:undefined});
     await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
     f.get('entry').onsubmit({preventDefault(){}});f.draft.resolve({ok:true,confirmationCode:code});f.delivered.resolve();
-    await f.get('confirm').onclick();f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
+    await submitReviewed(f);f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
     assert.equal(f.calls.at(-1)[0],'receipt');assert.equal(f.calls.at(-1)[1].code,code);
     assert.equal(f.get('saved').hidden,!confirmed);assert.equal(f.get('submitted').hidden,confirmed);
     assert.equal(f.get('entry').hidden,true);assert.equal(f.messages.length,0);
@@ -133,7 +133,7 @@ test('過去の控えから別のお子さまだけを申し込み、確定待�
   const f=fixture({context:'external',form});await f.run('load()');
   assert.match(f.get('history').textContent,/見本 花.*受付番号 TEST-GF27-001/);
   assert.equal(f.get('addOrder').hidden,false);await f.get('addOrder').onclick();
-  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school').value,input.school);assert.equal(f.get('contactPhone').value,input.phone);
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('school'),null);assert.equal(f.get('contactPhone').value,input.phone);
   assert.equal(f.get('children').querySelector('[name=child]').value,'');assert.equal(f.get('festival').value,'0');
   assert.equal(f.get('parking').disabled,true);await f.get('parkingUpdate').onclick();
   assert.equal(f.get('entry').hidden,false);f.get('backToHistory').onclick();
@@ -142,9 +142,30 @@ test('過去の控えから別のお子さまだけを申し込み、確定待�
   f.get('entry').onsubmit({preventDefault(){}});
   const body=f.calls.at(-1)[1];assert.equal(body.additional,true);assert.equal(body.order.children.length,1);
   assert.equal(body.order.children[0].name,'見本 空');
-  f.draft.resolve({ok:true,confirmationCode:code});await f.get('confirm').onclick();
+  f.draft.resolve({ok:true,confirmationCode:code});await submitReviewed(f);
   await f.get('checkReceipt').onclick();assert.equal(f.calls.at(-1)[1].code,code);
   assert.equal(f.get('submitted').hidden,false);assert.equal(f.get('saved').hidden,true);
   const closed=fixture({form:{...form,window:{state:'closed'}}});await closed.run('load()');
   assert.equal(closed.get('addOrder').hidden,true);assert.match(closed.get('history').textContent,/TEST-GF27-001/);
+});
+
+test('送信前の駐車確認で取り消して選び直せる。最初のクリックでは申込を送らない',async()=>{
+  const f=fixture();await f.run('load()');
+  f.run('restoreInputs('+JSON.stringify({...input,parking:false})+')');
+  f.get('entry').onsubmit({preventDefault(){}});
+  f.get('confirm').click();
+  assert.equal(f.get('parkingDialog').open,true);
+  assert.match(f.get('parkingQuestion').textContent,/希望しない/);
+  assert.equal(f.calls.some(c=>c[0]==='confirm'),false);
+  f.get('parkingBack').click();
+  assert.equal(f.get('review').hidden,false);
+  f.get('confirm').click();f.get('parkingChange').click();
+  assert.equal(f.get('entry').hidden,false);
+  f.get('parking').checked=true;
+  f.get('entry').onsubmit({preventDefault(){}});
+  f.get('confirm').click();
+  assert.match(f.get('parkingQuestion').textContent,/1台希望/);
+  assert.equal(f.calls.at(-1)[1].order.parking,true);
+  f.draft.resolve({ok:true,confirmationCode:code});await f.get('parkingSubmit').onclick();
+  assert.equal(f.calls.filter(c=>c[0]==='confirm').length,1);
 });
