@@ -15,7 +15,7 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   const get=id=>dom.document.getElementById(id);
   const draft=Promise.withResolvers(), delivered=Promise.withResolvers(), calls=[], messages=[];
   let receiptCheck;
-  const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,
+  const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,ticketFees:{arena:5000,festival:5000,none:4000},
     ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
   const liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:'fixture'}),
     getContext:()=>{if(context==='unavailable')throw Error('context unavailable');return {type:context};},
@@ -42,6 +42,8 @@ function submitReviewed(f) {
 test('兄弟を追加しても学校欄はなく、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
   const f=fixture();await f.run('load()');
   const children=f.get('children');
+  assert.deepEqual(Array.from(children.querySelector('[name=ticket]').options,o=>o.text).slice(1),
+    ['タオル付き・A アリーナ　5,000円','タオル付き・B フェスティバル　5,000円','タオルなし　4,000円']);
   const phone=f.get('contactPhone');phone.value='０９０－００００－００００';
   f.get('add').click();f.get('add').click();
   const boxes=Array.from(children.children);
@@ -63,6 +65,7 @@ test('会場別URLから本人確認して二重タップを防ぎ、開いた�
   f.get('entry').onsubmit({preventDefault(){}});
   assert.equal(f.calls.at(-1)[1].venueLink,'bdbbe49665b70c98');
   assert.equal(f.calls.at(-1)[1].order.school,undefined);
+  assert.doesNotMatch(f.get('review').textContent,/円/);
   const done=submitReviewed(f);await submitReviewed(f);
   assert.equal(f.get('submitted').hidden,true);f.draft.resolve({ok:true,confirmationCode:code});await done;
   assert.deepEqual(f.calls.map(c=>c[0]),['form','submit','confirm']);assert.equal(f.messages.length,0);

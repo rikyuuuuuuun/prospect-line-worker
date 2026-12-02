@@ -73,16 +73,29 @@ button:disabled{opacity:.65;cursor:wait}button:focus-visible,input:focus-visible
 pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{margin-top:16px;white-space:pre-line}
 .error{color:#98351c}.remove{font-size:14px}.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 [hidden]{display:none!important}
-.review-summary>section{padding:16px 0;border-bottom:1px solid var(--edge)}
-.review-summary h3,.review-parking h3{margin:0 0 8px;font-size:1rem}
-.review-summary p,.review-summary ul,.review-parking p{margin:0}
-.review-summary ul{list-style:none;padding:0}
-#reviewChildren li+li{margin-top:12px}
-#reviewChildren strong,#reviewChildren span{display:block;overflow-wrap:anywhere}
-#reviewChildren span{font-size:.95rem}
-#reviewQuantities li+li{margin-top:6px}
-.review-parking{padding:16px;margin:18px 0;background:#fff5da;border:2px solid #886000;border-radius:8px;color:#382803}
-.review-parking strong{display:block;font-size:1.16rem;margin-bottom:4px}
+.review-summary{display:grid;gap:14px;margin-top:18px}
+.review-summary>section,.review-parking{--review-ink:#792432;--review-fill:#fcf1f2;margin:0;padding:14px 16px;background:#fff;border:1px solid #d8d0c5;border-left:5px solid var(--review-ink);border-radius:7px;min-width:0}
+.review-summary .review-towels{--review-ink:#185747;--review-fill:#e8f4ef}
+.review-summary .review-contact{--review-ink:#214f77;--review-fill:#eaf2f8}
+.review-summary h3,.review-parking h3{color:var(--review-ink);margin:0 0 10px;font-size:1.06rem;line-height:1.4}
+.review-summary ul{list-style:none;padding:0;margin:0}
+#reviewChildren li+li{border-top:1px solid #e7dce0;margin-top:12px;padding-top:12px}
+#reviewChildren .child-name{font-size:1.16rem;line-height:1.45;overflow-wrap:anywhere}
+#reviewChildren .child-kana{margin-left:.6em;font-size:.83rem;color:#594f53;overflow-wrap:anywhere}
+#reviewChildren .child-grade{display:block;margin:2px 0 6px;font-size:.93rem}
+#reviewChildren .ticket-type{display:inline-block;padding:3px 10px;font-weight:700;border-radius:4px;background:#f8e5e9;color:#742434}
+#reviewChildren .ticket-type[data-ticket=festival]{background:#eee8f7;color:#563680}
+#reviewChildren .ticket-type[data-ticket=none]{background:#eeece9;color:#494440}
+#reviewQuantities li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 12px;align-items:baseline;padding:7px 0;border-top:1px solid #e1ebe6}
+#reviewQuantities li:first-child{border-top:0}
+#reviewQuantities .count-value{font-size:1.13rem;font-weight:750;font-variant-numeric:tabular-nums}
+#reviewQuantities .count-detail{grid-column:1/-1;color:#4e6157;font-size:.88rem}
+#reviewQuantities li:last-child{margin-top:5px;padding:8px 10px;border:0;border-radius:4px;background:var(--review-fill);color:var(--review-ink);font-weight:700}
+#reviewQuantities li:last-child .count-value{font-size:1.33rem}
+#reviewPhone{margin:0;color:#173c5c;font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.review-parking{--review-ink:#704900;border:2px solid #996b19;border-left-width:5px;background:#fff5da;margin:16px 0}
+.review-parking strong{display:block;font-size:1.23rem;margin-bottom:5px;color:#4f3600}
+.review-parking p{margin:0;color:#473c23}
 #parkingDialog{position:fixed;inset:0;margin:auto;box-sizing:border-box;width:min(420px,calc(100% - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--edge);border-top:5px solid #9b6c00;border-radius:12px;background:#fff;color:#241f1a}
 #parkingDialog:not([open]){display:none}
 #parkingDialog::backdrop{background:rgb(20 17 12 / .58)}
@@ -142,9 +155,9 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 <h2 id="reviewHeading" tabindex="-1">申込内容の最終確認</h2>
 <p>この内容でよろしいですか？ お子さまごとの参加券と、受け取るタオルの枚数をご確認ください。</p>
 <div class="review-summary" id="summary">
-  <section><h3>参加するお子さま・参加券</h3><ul id="reviewChildren"></ul></section>
-  <section><h3>参加券・タオルの枚数</h3><ul id="reviewQuantities"></ul></section>
-  <section><h3>当日連絡のつく電話番号</h3><p id="reviewPhone"></p></section>
+  <section class="review-participants"><h3>参加するお子さま・参加券</h3><ul id="reviewChildren"></ul></section>
+  <section class="review-towels"><h3>参加券・タオルの枚数</h3><ul id="reviewQuantities"></ul></section>
+  <section class="review-contact"><h3>当日連絡のつく電話番号</h3><p id="reviewPhone"></p></section>
 </div>
 <section class="review-parking" aria-labelledby="parkingReviewHeading">
   <h3 id="parkingReviewHeading">会場の駐車場</h3>
@@ -269,7 +282,10 @@ function addChild() {
   settings.grades.forEach(value => grade.add(new Option(value,value)));
   const ticket = box.querySelector('[name=ticket]');
   ticket.add(new Option('参加券を選ぶ',''));
-  Object.entries(labels).forEach(([id,label]) => ticket.add(new Option(label,id)));
+  for (const [id,label] of Object.entries(labels)) {
+    const price=settings.ticketFees[id].toLocaleString('ja-JP');
+    ticket.add(new Option(label+'　'+price+'円',id));
+  }
   box.querySelector('button').onclick = () => removeChild(box);
   el('children').append(box);
   refresh();
@@ -302,16 +318,20 @@ function childDescription(child, commonSchool) {
   return child.name+'（'+child.kana+'）　'+child.grade+(child.gradeDetail ? '（'+child.gradeDetail+'）' : '')+
     (child.school && child.school !== commonSchool ? '・'+child.school : '');
 }
+function ticketQuantities(o) {
+  const arena=o.children.filter(c=>c.ticket==='arena').length;
+  const festival=o.children.filter(c=>c.ticket==='festival').length;
+  const included=arena+festival, extra=o.extra.arena+o.extra.festival;
+  return [
+    ['参加券',o.children.length,'タオル付き '+included+'枚／タオルなし '+(o.children.length-included)+'枚'],
+    ['参加券に付くタオル',included,'A '+arena+'枚／B '+festival+'枚'],
+    ['追加購入のタオル',extra,'A '+o.extra.arena+'枚／B '+o.extra.festival+'枚'],
+    ['受取タオル',included+extra,'']
+  ];
+}
 function quantityLines(o) {
-  const arena = o.children.filter(c => c.ticket === 'arena').length;
-  const festival = o.children.filter(c => c.ticket === 'festival').length;
-  const withTowel = arena + festival;
-  const without = o.children.filter(c => c.ticket === 'none').length;
-  const extra = o.extra.arena + o.extra.festival;
-  return ['参加券　計'+(withTowel+without)+'枚（タオル付き '+withTowel+'枚／タオルなし '+without+'枚）',
-    '参加券に付くタオル　'+withTowel+'枚（A '+arena+'枚／B '+festival+'枚）',
-    '追加購入のタオル　'+extra+'枚（A '+o.extra.arena+'枚／B '+o.extra.festival+'枚）',
-    '受取タオル　計'+(withTowel+extra)+'枚'];
+  return ticketQuantities(o).map(([label,count,detail],i)=>
+    label+'　'+(i===0||i===3?'計':'')+count+'枚'+(detail?'（'+detail+'）':''));
 }
 function refresh() {
   const boxes = Array.from(el('children').children);
@@ -506,17 +526,28 @@ function parkingReview(order) {
   if (settings.parkingFull || ['full','priority','waiting'].includes(settings.parkingAvailability?.state)) return {choice:'キャンセル待ちを希望する',note:'現在、駐車場は満車または先にお待ちの方がいます。駐車場の受付結果は申込控えでご確認ください。',submit:'キャンセル待ちを希望して申し込む'};
   return {choice:'1台希望する',note:'送信時に満車の場合はキャンセル待ちになります。駐車場の受付結果は申込控えでご確認ください。',submit:'駐車場を1台希望して申し込む'};
 }
+function reviewText(tag,style,text) {
+  const node=document.createElement(tag);
+  node.className=style;
+  node.textContent=text;
+  return node;
+}
 function renderOrderReview(order) {
   const children=el('reviewChildren'), quantities=el('reviewQuantities');
   children.replaceChildren(); quantities.replaceChildren();
-  for(const c of order.children) {
-    const item=document.createElement('li'), name=document.createElement('strong'), ticket=document.createElement('span');
-    name.textContent=c.name+'（'+c.kana+'）';
-    ticket.textContent=c.grade+(c.gradeDetail?'（'+c.gradeDetail+'）':'')+'　／　'+labels[c.ticket];
-    item.append(name,ticket); children.append(item);
+  for (const child of order.children) {
+    const item=document.createElement('li');
+    const ticket=reviewText('span','ticket-type',labels[child.ticket]);
+    ticket.dataset.ticket=child.ticket;
+    item.append(reviewText('strong','child-name',child.name),reviewText('span','child-kana',child.kana),
+      reviewText('span','child-grade',child.grade+(child.gradeDetail?'（'+child.gradeDetail+'）':'')),ticket);
+    children.append(item);
   }
-  for(const line of quantityLines(order)) {
-    const item=document.createElement('li'); item.textContent=line; quantities.append(item);
+  for (const [label,count,detail] of ticketQuantities(order)) {
+    const item=document.createElement('li');
+    item.append(reviewText('span','count-label',label),reviewText('strong','count-value',count+'枚'));
+    if (detail) item.append(reviewText('span','count-detail',detail));
+    quantities.append(item);
   }
   el('reviewPhone').textContent=order.phone;
   const parking=parkingReview(order);
