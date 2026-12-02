@@ -220,11 +220,11 @@ function addChild() {
     '<label class="field"><span>フリガナ（カタカナ）</span><input name="kana" maxlength="120" placeholder="例：ヤマダ タロウ" required></label>'+
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
     '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
-    (!el('children').childElementCount ?
-      '<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" placeholder="小学校名を入力" required></label>' : '')+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>'+
     (!el('children').childElementCount ?
-      '<label class="field"><span>当日連絡のつく電話番号</span><input id="contactPhone" type="tel" autocomplete="tel" maxlength="40" required><small class="help">保護者の番号を1つご記入ください。ハイフンは省略できます。</small></label>' : '');
+      '<label class="field"><span>通常練習で使用している小学校名</span><input id="school" maxlength="80" placeholder="小学校名を入力" required></label>' : '')+
+    (!el('children').childElementCount ?
+      '<label class="field"><span>当日連絡のつく電話番号</span><input id="contactPhone" type="tel" autocomplete="tel" maxlength="40" required><small class="help">ハイフンは省略できます。</small></label>' : '');
   const kana = box.querySelector('[name=kana]');
   kana.oninput = () => {
     const value = normalizeKana(kana.value);
@@ -247,8 +247,7 @@ function removeChild(box) {
   const list = el('children');
   if (box === list.firstElementChild && box.nextElementSibling) {
     const nextTicket = box.nextElementSibling.querySelector('[name=ticket]').parentElement;
-    nextTicket.before(el('school').parentElement);
-    nextTicket.after(el('contactPhone').parentElement);
+    nextTicket.after(el('school').parentElement,el('contactPhone').parentElement);
   }
   box.remove();
   refresh();
@@ -263,7 +262,7 @@ function order() {
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     ticket:box.querySelector('[name=ticket]').value
   }));
-  return {phone:contactPhone(),school:source === 'outside' ? el('school').value.trim() : '', ...(source === 'venue' ? {venueOnly:true} : {}),
+  return {phone:contactPhone(),school:el('school').value.trim(), ...(source === 'venue' ? {venueOnly:true} : {}),
     children, extra:{arena:Number(el('arena').value),festival:Number(el('festival').value)},
     parking:el('parking').checked};
 }
@@ -289,9 +288,6 @@ function refresh() {
     const detail = b.querySelector('[name=gradeDetail]');
     detail.parentElement.hidden = detail.disabled = b.querySelector('[name=grade]').value !== 'その他';
   });
-  const school = el('school');
-  school.required = source === 'outside';
-  school.parentElement.hidden = school.disabled = !school.required;
   el('add').hidden = boxes.length >= settings.maxChildren;
   const o = order();
   const includedA = o.children.filter(child => child.ticket === 'arena').length;
@@ -385,7 +381,7 @@ function chooseSource(value) {
   el('switchEntry').textContent = value === 'venue' ? '会場の公式LINE以外からリンクを開いた方はこちら' : '会場の公式LINEからの申込に戻る';
   el('forwardedReview').hidden = value !== 'venue';
   el('confirmHelp').textContent = value === 'venue' ? 'このリンクを開いたトークに照合番号を送ります。会場の公式LINEが受け取ると受付が確定します。' :
-    '練習会場の確認のため、通常練習で使用している小学校名をご記入ください。';
+    'このLINEアカウントで申し込みます。控えは後から申込リンクを開いて確認できます。';
   el('confirm').textContent = value === 'venue' ? '公式LINEに送って申し込む' : 'この内容で申し込む';
   if (el('children').childElementCount) refresh();
 }
@@ -474,7 +470,7 @@ async function load() {
       restoreInputs(draft.order);
       const hadSeparateSchools = draft.order.children.some(c => c.school && c.school !== draft.order.school);
       const needsContactOrQuantity = !draft.order.phone || Math.max(draft.order.extra.arena,draft.order.extra.festival)>10;
-      if (privateChat || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity) {
+      if (privateChat || !draft.order.school || draft.order.venueOnly || hadSeparateSchools || needsContactOrQuantity) {
         el('entry').hidden=false; el('review').hidden=true;
         status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' : privateChat ? '前回の入力内容を表示しました。内容をご確認ください。' :
           '今回の申込に使う練習先の小学校名をご確認ください。'); return;
@@ -497,7 +493,7 @@ el('entry').onsubmit = event => {
     status('当日連絡のつく電話番号を、市外局番または国番号から入力してください。',true);
     el('contactPhone').focus(); return;
   }
-  if ((source === 'outside' && !o.school) || o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
+  if (!o.school || o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
   showReview(o, prepareDraft(o));
 };
 function prepareDraft(o) {
@@ -622,7 +618,7 @@ el('useSchool').onclick=()=>{
   else if (!el('children').childElementCount) addChild();
   pending=undefined; renderParking(settings);
   el('submitted').hidden=true; el('entry').hidden=false;
-  status('練習で使用している小学校名を入力して、内容をご確認ください。'); el('school').focus();
+  status('入力した小学校名をご確認のうえ、もう一度お申し込みください。'); el('school').focus();
 };
 el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
 async function checkSubmittedReceipt(manual) {
