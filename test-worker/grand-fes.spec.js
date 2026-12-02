@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/worker.js';
+import { AvailabilitySnapshot } from '../src/availability-snapshot.js';
 import {handleVenueLine} from '../src/grand-fes-line.js';
 
 const origin = 'https://fixture.invalid';
@@ -88,6 +89,24 @@ it('台帳の照会・送信でトークンの本人だけを転送する', asyn
   expect(calls[1].route).not.toBe('untrusted');
   expect(calls.map(c=>c.lineUserId)).toEqual([owner,owner,owner]);
   expect(calls.map(c=>c.source)).toEqual(['grand_fes_form','grand_fes_submit','grand_fes_receipt']);
+});
+
+it('実機テストの台数は同時100件を1回にまとめ、期限切れ後は再照会する',async()=>{
+  const records=new Map(),instance={env,ctx:{storage:{get:async k=>records.get(k),put:async(k,v)=>records.set(k,v)}}};
+  const read=recent=>AvailabilitySnapshot.prototype.getRehearsalParking.call(instance,recent);
+  let release;const gate=new Promise(r=>{release=r;});
+  const origin=vi.spyOn(globalThis,'fetch').mockImplementation(async(_,opts)=>{
+    expect(JSON.parse(opts.body)).toEqual({source:'grand_fes_rehearsal_parking'});
+    await gate;
+    return Response.json({ok:true,checkedAt:Date.now(),parkingAvailability:{state:'full',remaining:0,capacity:180},history:['private']});
+  });
+  const batch=Promise.all(Array.from({length:100},()=>read(false)));release();
+  const result=await batch;expect(origin).toHaveBeenCalledTimes(1);
+  expect(result[0]).not.toHaveProperty('history');
+  await read(false);expect(origin).toHaveBeenCalledTimes(1);
+  instance.rehearsalParking={...result[0],checkedAt:Date.now()-9000};
+  await read(true);expect(origin).toHaveBeenCalledTimes(1);
+  await read(false);expect(origin).toHaveBeenCalledTimes(2);
 });
 
 it('本人確認失敗時は台帳へ転送せず、旧GASの応答を受付成功にしない',async()=>{

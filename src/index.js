@@ -171,8 +171,8 @@ export default {
     if (request.method === 'GET' && path === 'api/grand-fes/time') {
       return json_({ now: Date.now() }, 200);
     }
-    if (request.method === 'POST' && ['form', 'submit', 'confirm', 'receipt'].some(action => path === 'api/grand-fes/' + action)) {
-      return handleGrandFes_(request, env, path.split('/').pop());
+    if (request.method === 'POST' && ['form', 'submit', 'confirm', 'receipt','parking'].some(action => path === 'api/grand-fes/' + action)) {
+      return handleGrandFes_(request, env, path.split('/').pop(),ctx);
     }
 
     if (request.method === 'POST' && path === 'api/reservations/availability') {
@@ -780,7 +780,20 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
   })) throw new Error('selected_date_unavailable');
 }
 
-async function handleGrandFes_(request, env, action) {
+// Only a checked, aggregate-only response may enter the separately named rehearsal snapshot.
+export async function fetchRehearsalParking_(env) {
+  const result=await forwardAvailabilityToGas_(env,ACTIVITY_GAS_ROUTE,
+    JSON.stringify({source:'grand_fes_rehearsal_parking'}),Date.now()+10000);
+  const parking=result?.parkingAvailability;
+  if(result?.ok!==true || !Number.isSafeInteger(result.checkedAt) || Math.abs(Date.now()-result.checkedAt)>20000 ||
+      !parking || !['available','full','priority'].includes(parking.state) || parking.capacity!==180 ||
+      !Number.isInteger(parking.remaining) || parking.remaining<0 || parking.remaining>parking.capacity ||
+      (parking.state==='available')!==(parking.remaining>0)) throw Error('fes_parking_unavailable');
+  const {state,remaining,capacity}=parking;
+  return {checkedAt:result.checkedAt,parkingAvailability:{state,remaining,capacity}};
+}
+
+async function handleGrandFes_(request, env, action,ctx) {
   const receivedAt = Date.now();
   try {
     const body = await readJsonBody_(request);
@@ -791,6 +804,12 @@ async function handleGrandFes_(request, env, action) {
       const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
       const digest = Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,'0')).join('');
       if (!constantTimeEqual_(digest, env.GRAND_FES_REHEARSAL_INVITE_HASH || '')) return json_({ok:false,message:'fes_invite'},403);
+    }
+    if (action==='parking') {
+      if (!rehearsal) return json_({ok:false,message:'fes_invite'},403);
+      const object=ctx.exports.AvailabilitySnapshot.getByName('grand-fes-2027:rehearsal:parking',{locationHint:'apac'});
+      const snapshot=await object.getRehearsalParking(body.allowRecent===true);
+      return json_({ok:true,...snapshot,refreshNeeded:Date.now()-snapshot.checkedAt>5000},200);
     }
     const identity = await verifyLineIdToken_(body.idToken, env);
     if (action === 'confirm') {
@@ -812,7 +831,7 @@ async function handleGrandFes_(request, env, action) {
       ...(action === 'submit' && body.venueOnly === true ? {venueOnly:true} : {}),
       ...(action === 'submit' && typeof body.venueLink === 'string' && /^[a-f0-9]{16}$/.test(body.venueLink) ? {venueLink:body.venueLink} : {}),
       ...(action !== 'submit' && body.code !== undefined ? {code:body.code} : {}),
-      ...(rehearsal ? {staffRehearsal:true} : {}),
+      ...(rehearsal ? {staffRehearsal:true,...(body.separateParking===true ? {separateParking:true} : {})} : {}),
       ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
       order: action === 'submit' ? {
         school: order.school, children: order.children, phone: order.phone, extra: order.extra, parking: order.parking,
