@@ -171,8 +171,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
   <h2 id="parkingQuestion" tabindex="-1"></h2><p id="parkingExplanation"></p>
   <div class="dialog-actions">
     <button type="button" class="primary" id="parkingSubmit"></button>
-    <button type="button" id="parkingChange">駐車場を選び直す</button>
-    <button type="button" id="parkingBack">確認画面に戻る</button>
+    <button type="button" id="parkingBack">前画面に戻る</button>
   </div>
 </dialog>
 
@@ -561,7 +560,6 @@ function openParkingConfirmation() {
   el('parkingQuestion').textContent='駐車場は「'+parking.choice+'」でよろしいですか？';
   el('parkingExplanation').textContent=parking.note;
   el('parkingSubmit').textContent=parking.submit;
-  el('parkingChange').hidden=Boolean(parking.previous);
   dialog.showModal(); el('parkingQuestion').focus();
 }
 function closeParkingConfirmation() {
@@ -569,10 +567,6 @@ function closeParkingConfirmation() {
   if(dialog.open) dialog.close();
 }
 el('parkingBack').onclick=()=>{closeParkingConfirmation();el('confirm').focus();};
-el('parkingChange').onclick=()=>{
-  closeParkingConfirmation(); el('edit').click();
-  el('parking').focus(); el('parkingSection').scrollIntoView({block:'center'});
-};
 el('parkingSubmit').onclick=()=>{
   if(!el('parkingDialog').open) return;
   closeParkingConfirmation();return confirmOrder();

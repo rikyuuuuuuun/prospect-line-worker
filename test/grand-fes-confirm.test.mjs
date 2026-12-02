@@ -162,7 +162,7 @@ test('送信前の駐車確認で取り消して選び直せる。最初のク�
   assert.equal(f.calls.some(c=>c[0]==='confirm'),false);
   f.get('parkingBack').click();
   assert.equal(f.get('review').hidden,false);
-  f.get('confirm').click();f.get('parkingChange').click();
+  f.get('edit').click();
   assert.equal(f.get('entry').hidden,false);
   f.get('parking').checked=true;
   f.get('entry').onsubmit({preventDefault(){}});
