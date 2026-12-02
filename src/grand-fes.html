@@ -353,17 +353,18 @@ function renderParking(data) {
   const remaining = availability?.remaining;
   const counted = open && Number.isInteger(remaining) && remaining > 0;
   const title = open ? '空きあり' : full ? '満車' : state === 'waiting' || state === 'priority' ? 'キャンセル待ち受付中' : '空き状況を確認中';
-  const tone = open ? 'open' : full ? 'full' : state === 'unknown' ? 'neutral' : 'waiting';
+  const previousCheck = rehearsal && parkingSnapshot?.refreshNeeded;
+  const tone = previousCheck ? 'neutral' : open ? 'open' : full ? 'full' : state === 'unknown' ? 'neutral' : 'waiting';
   el('parkingBoard').dataset.tone = el('parkingJump').dataset.tone = tone;
-  el('parkingSign').textContent = open ? '空' : full ? '満' : state === 'unknown' ? 'P' : '待';
-  el('parkingTitle').textContent = title;
+  el('parkingSign').textContent = previousCheck ? 'P' : open ? '空' : full ? '満' : state === 'unknown' ? 'P' : '待';
+  el('parkingTitle').textContent = previousCheck ? '前回の確認結果' : title;
   el('parkingDetail').textContent = counted ? '残り '+remaining+'台 ／ 全'+availability.capacity+'台' :
     open ? '先着順で駐車場を受付中' : full ? '空き0台 ／ キャンセル待ち受付中' :
     state === 'priority' ? '空いた枠は先にお待ちのご家庭へご案内します' :
     state === 'waiting' ? '駐車場のご案内は順番待ちです' : '申込完了時に結果をお知らせします';
-  el('parkingJump').textContent = '駐車場　'+title+(counted ? '・残り'+remaining+'台' : full ? '・キャンセル待ち' : '');
+  el('parkingJump').textContent = previousCheck ? '駐車場　前回の確認結果' : '駐車場　'+title+(counted ? '・残り'+remaining+'台' : full ? '・キャンセル待ち' : '');
   el('parkingHelp').textContent = open ? '先着順・1家庭1台。空きは申込中にも変わります。' : '大会への参加は引き続き申し込めます。';
-  el('parkingLabel').textContent = open || state === 'unknown' ? '駐車場を希望する（1家庭1台）' : '駐車場のキャンセル待ちを希望する';
+  el('parkingLabel').textContent = previousCheck || open || state === 'unknown' ? '駐車場を希望する（1家庭1台）' : '駐車場のキャンセル待ちを希望する';
   const prior = additional && data.history?.find(r => ['確保','キャンセル待ち'].includes(r.parking));
   el('parking').disabled = Boolean(prior);
   if (prior) {
@@ -374,8 +375,9 @@ function renderParking(data) {
   }
   el('parkingError').hidden = !rehearsal || !rehearsalParkingFailed;
   if (rehearsal && parkingSnapshot) {
-    const checked=new Date(parkingSnapshot.checkedAt).toLocaleTimeString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false});
+    const checked=new Date(parkingSnapshot.checkedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
     el('parkingDetail').textContent+='（'+checked+' 確認）';
+    if (previousCheck && !prior && !rehearsalParkingFailed) el('parkingHelp').textContent='最新の空き台数を確認しています。入力を続けられます。';
   }
 }
 function updateRehearsalParking(initial=false) {
@@ -389,7 +391,7 @@ function updateRehearsalParking(initial=false) {
         body:JSON.stringify({rehearsalInvite,allowRecent}),signal:controller.signal});
       const data=await response.json();
       if(!response.ok || !data.ok || !data.parkingAvailability) throw Error('fes_parking_unavailable');
-      parkingSnapshot=data;
+      parkingSnapshot={...data,refreshNeeded:allowRecent && data.refreshNeeded};
       rehearsalParkingFailed=false;
       renderParking(settings);
       return data.refreshNeeded;
@@ -399,8 +401,9 @@ function updateRehearsalParking(initial=false) {
     try { if(await read(initial) && initial) await read(false); }
     catch (_) {
       rehearsalParkingFailed=true;
+      if (parkingSnapshot) parkingSnapshot.refreshNeeded=true;
       el('parkingError').textContent=parkingSnapshot ? '更新できませんでした。表示は前回確認した時点の台数です。' : '駐車場の空き状況を取得できませんでした。「空きを更新」で再確認できます。';
-      el('parkingError').hidden=false;
+      renderParking(settings);
     } finally {button.disabled=false;button.textContent='空きを更新';}
   })().finally(()=>{parkingRead=undefined;});
   return parkingRead;

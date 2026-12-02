@@ -7,7 +7,8 @@ export class AvailabilitySnapshot extends DurableObject {
   async getRehearsalParking(allowRecent) {
     const prior=this.rehearsalParking || await this.ctx.storage.get('rehearsal-parking');
     const age=prior ? Date.now()-prior.checkedAt : Infinity;
-    if(age>=0 && age<=(allowRecent ? 60000 : 5000)) return prior;
+    // The first paint may show a dated last check while a separate request reads the ledger.
+    if(age>=0 && age<=(allowRecent ? 24*60*60*1000 : 5000)) return prior;
     if(!this.parkingRefresh) {
       this.parkingRefresh=fetchRehearsalParking_(this.env).then(async snapshot=>{
         await this.ctx.storage.put('rehearsal-parking',snapshot);
