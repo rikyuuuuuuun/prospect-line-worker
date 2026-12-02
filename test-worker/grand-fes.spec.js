@@ -116,3 +116,12 @@ it('仮入力は照合番号だけを返し、申込経由チームの指定を�
   const res=await request('/api/grand-fes/submit',{idToken:'fixture',order:{team:'B',route:'b/tsuruse'}});
   expect(await res.json()).toEqual({ok:true,confirmationCode:code});
 });
+
+it('確定済みのLINE申込を照会しても、現在の画面には控えの明細を返さない',async()=>{
+  vi.spyOn(globalThis,'fetch').mockImplementation(async url=>{
+    if(String(url).includes('oauth2')) return Response.json({sub:'U'+'a'.repeat(32),aud:env.LINE_LOGIN_CHANNEL_ID});
+    return Response.json({ok:true,delivery:'pending',receipt:{id:'GF27-001',children:[{name:'見本'}],parking:'確保'}});
+  });
+  const response=await request('/api/grand-fes/receipt',{idToken:'fixture',statusOnly:true});
+  expect(await response.json()).toEqual({ok:true,delivery:'pending',receipt:{id:'GF27-001'}});
+});

@@ -793,6 +793,11 @@ async function handleGrandFes_(request, env, action) {
       return json_({ok: true, confirmationCode: result.confirmationCode}, 200);
     }
     if (result?.ok === true && (action === 'form' ? result.window?.state : result.receipt?.id)) {
+      // Older open LIFF tabs still expect the full receipt. Current tabs need
+      // only the ID for the signed in-chat delivery retry.
+      if (body.statusOnly === true && result.receipt) {
+        return json_({...result, receipt:{id:result.receipt.id}}, 200);
+      }
       return json_(result, 200);
     }
     const known = { fes_input: 400, fes_kana: 400, fes_numbers_exhausted: 409, fes_duplicate_child: 400, fes_closed: 409, fes_no_receipt: 404, fes_busy: 503 };
