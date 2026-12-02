@@ -249,6 +249,7 @@ function friendly(error) {
     fes_check_chat:'公式LINEのトークに戻り、申込控えをご確認ください。控えが届かない場合は、練習会場のスタッフにお問い合わせください。',
     fes_phone:'当日連絡のつく電話番号を、市外局番または国番号から入力してください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
+    fes_gender:'お子さまごとに性別を選んでください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
     fes_child_registered:'すでに受付済みのお子さまが含まれています。控えを確認し、今回追加するお子さまだけを入力してください。',
@@ -266,10 +267,12 @@ function addChild() {
     '<label class="field"><span>フリガナ（カタカナ）</span><input name="kana" maxlength="120" placeholder="例：ヤマダ タロウ" required></label>'+
     '<label class="field"><span>学年</span><select name="grade" required></select></label>'+
     '<label class="field" hidden><span>年齢・学年（任意）</span><input name="gradeDetail" maxlength="24" placeholder="例：2歳" disabled></label>'+
+    '<label class="field"><span>性別（必須）</span><select name="gender" required><option value="">性別を選ぶ</option><option>男</option><option>女</option><option>その他</option></select></label>'+
     '<label class="field"><span>参加券</span><select name="ticket" required></select></label>'+
     (!el('children').childElementCount ?
       '<label class="field"><span>当日連絡のつく電話番号</span><input id="contactPhone" type="tel" autocomplete="tel" maxlength="40" required><small class="help">ハイフンは省略できます。</small></label>' : '');
   const kana = box.querySelector('[name=kana]');
+  box.querySelector('[name=gender]').oninvalid = () => status(friendly(new Error('fes_gender')),true);
   kana.oninput = () => {
     const value = normalizeKana(kana.value);
     const valid = value.length <= 120 && /^[ァ-ヺㇰ-ㇿヽヾー・ ]+$/.test(value) && /[ァ-ヺㇰ-ㇿ]/.test(value);
@@ -306,6 +309,7 @@ function order() {
   const children = Array.from(el('children').children, box => ({
     name:box.querySelector('[name=child]').value.trim(), kana:normalizeKana(box.querySelector('[name=kana]').value),
     grade:box.querySelector('[name=grade]').value,
+    gender:box.querySelector('[name=gender]').value,
     gradeDetail:box.querySelector('[name=gradeDetail]').disabled ? '' : box.querySelector('[name=gradeDetail]').value.trim(),
     ticket:box.querySelector('[name=ticket]').value
   }));
@@ -315,6 +319,7 @@ function order() {
 }
 function childDescription(child, commonSchool) {
   return child.name+'（'+child.kana+'）　'+child.grade+(child.gradeDetail ? '（'+child.gradeDetail+'）' : '')+
+    (child.gender ? '　性別：'+child.gender : '')+
     (child.school && child.school !== commonSchool ? '・'+child.school : '');
 }
 function ticketQuantities(o) {
@@ -477,8 +482,8 @@ async function load() {
       if (conflict) status('今回の追加申込は確定していません。これまでの控えをご確認ください。',true);
       return;
     }
-    if (sent && (!sent.venueOnly || settings.window.state !== 'open')) { showSubmitted(sent); return; }
-    if (sent?.venueOnly) {
+    if (sent && ((!sent.venueOnly && !settings.pendingVenueOrder) || settings.window.state !== 'open')) { showSubmitted(sent); return; }
+    if (sent && (sent.venueOnly || settings.pendingVenueOrder)) {
       // Older tabs staged an order that required an official chat confirmation.
       // The server checks the original code first, so an accepted order opens its receipt.
       rememberSent(null); sentConfirmation=undefined;
@@ -505,9 +510,11 @@ async function load() {
       const draft = settings.resumeDraft;
       restoreInputs(draft.order);
       const needsContactOrQuantity = !draft.order.phone || Math.max(draft.order.extra.arena,draft.order.extra.festival)>10;
-      if (draft.order.venueOnly || needsContactOrQuantity || (draft.venueLink || null) !== (venueLink || null)) {
+      const needsGender = draft.order.children.some(c => !c.gender);
+      if (draft.order.venueOnly || needsGender || needsContactOrQuantity || (draft.venueLink || null) !== (venueLink || null)) {
         el('entry').hidden=false; el('review').hidden=true;
-        status(needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' :
+        status(needsGender ? '前回の入力を表示しました。お子さまごとに性別を選んでください。' :
+          needsContactOrQuantity ? '前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。' :
           '前回の入力を表示しました。今回申し込む内容をご確認ください。'); return;
       }
       showReview(draft.order, Promise.resolve({data:draft}), requestedAt+draft.remainingMs);
@@ -539,7 +546,7 @@ function renderOrderReview(order) {
     const ticket=reviewText('span','ticket-type',labels[child.ticket]);
     ticket.dataset.ticket=child.ticket;
     item.append(reviewText('strong','child-name',child.name),reviewText('span','child-kana',child.kana),
-      reviewText('span','child-grade',child.grade+(child.gradeDetail?'（'+child.gradeDetail+'）':'')),ticket);
+      reviewText('span','child-grade',child.grade+(child.gradeDetail?'（'+child.gradeDetail+'）':'')+(child.gender?'　性別：'+child.gender:'')),ticket);
     children.append(item);
   }
   for (const [label,count,detail] of ticketQuantities(order)) {
@@ -578,6 +585,8 @@ el('entry').onchange = refresh;
 el('add').onclick = () => addChild().querySelector('input').focus();
 el('entry').onsubmit = event => {
   event.preventDefault();
+  const missingGender=el('children').querySelector('select[name=gender]:invalid');
+  if(missingGender) { missingGender.reportValidity(); return; }
   const o = order();
   if (!/^(?:0\d{9,10}|\+[1-9]\d{7,14})$/.test(o.phone)) {
     status('当日連絡のつく電話番号を、市外局番または国番号から入力してください。',true);
@@ -599,7 +608,7 @@ function restoreInputs(o) {
   el('children').replaceChildren();
   o.children.forEach(child=>{
     const box=addChild();
-    for(const key of ['kana','grade','gradeDetail','ticket']) box.querySelector('[name='+key+']').value=child[key] || '';
+    for(const key of ['kana','grade','gradeDetail','gender','ticket']) box.querySelector('[name='+key+']').value=child[key] || '';
     box.querySelector('[name=child]').value=child.name;
   });
 

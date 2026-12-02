@@ -7,7 +7,7 @@ import {Window} from 'happy-dom';
 const html=await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8');
 const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
-const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',ticket:'arena'}],
+const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',gender:'女',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
 function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'+query});
@@ -75,6 +75,15 @@ test('会場別URLから本人確認して二重タップを防ぎ、開いた�
   await f.run('load()');assert.equal(f.get('submitted').hidden,false);
 });
 
+test('性別が未入力の旧下書きは、名前と券種を復元して性別の選択から再開する',async()=>{
+  const oldInput=structuredClone(input);delete oldInput.children[0].gender;
+  const f=fixture({form:{resumeDraft:{order:oldInput,confirmationCode:code,remainingMs:180000}}});
+  await f.run('load()');
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('review').hidden,true);
+  const original=f.run('order()').children[0];
+  assert.equal(original.gender,'');assert.equal(original.ticket,'arena');assert.equal(original.name,'見本 花');
+  assert.match(f.get('status').textContent,/性別を選んで/);assert.equal(f.calls.length,1);
+});
 test('以前のテスト入力を本人の確認画面に復元し、編集せずに同じ照合番号を送れる',async()=>{
   const f=fixture({resume:true,context:'external'});await f.run('load()');
   assert.equal(f.get('review').hidden,false);assert.match(f.get('summary').textContent,/見本 花/);
