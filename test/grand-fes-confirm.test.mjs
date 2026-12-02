@@ -9,7 +9,7 @@ const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
 const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',gender:'女',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
-function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult}={}) {
+function fixture({resume=false,failChat=false,failConfirm=false,context='utou',permission='granted',query='',form={},receiptResult,init=async()=>{},beforeForm}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027&rehearsal=test'+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
@@ -17,18 +17,19 @@ function fixture({resume=false,failChat=false,failConfirm=false,context='utou',p
   let receiptCheck;
   const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,ticketFees:{arena:5000,festival:5000,none:4000},
     ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
-  const liff={init:async()=>{},isLoggedIn:()=>true,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:'fixture'}),
+  const liff={init,isLoggedIn:()=>true,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:'fixture'}),
     getContext:()=>{if(context==='unavailable')throw Error('context unavailable');return {type:context};},
     isInClient:()=>context!=='external',permission:{query:async()=>({state:permission})},
     sendMessages:async m=>{messages.push(m); if(failChat)throw Error('LINE unavailable');return delivered.promise;}};
   const fetch=async(url,opts)=>{
     const action=url.split('/').at(-1); calls.push([action,JSON.parse(opts.body)]);
+    if(action==='form' && beforeForm)await beforeForm();
     const data=action==='form'?result:action==='submit'?await draft.promise:action==='confirm'?
       {ok:!failConfirm,queued:!failConfirm,message:'fes_unavailable'}:receiptResult || {ok:false,message:'fes_no_receipt'};
     return {ok:data.ok,json:async()=>data};
   };
-  const c={document:dom.document,location:dom.location,localStorage:dom.localStorage,addEventListener:()=>{},
-    liff,fetch,URLSearchParams,AbortSignal,Date,clearTimeout,performance,
+  const c={document:dom.document,location:dom.location,localStorage:dom.localStorage,sessionStorage:dom.sessionStorage,addEventListener:()=>{},
+    liff,fetch,URLSearchParams,AbortSignal,AbortController,Date,clearTimeout,performance,
     setTimeout(fn,ms){if(ms===10000){receiptCheck=fn;return 0;}return setTimeout(fn,ms);},
     Option:function(label,value){const o=dom.document.createElement('option');o.textContent=label;o.value=value;return o;}};
   c.window=c;vm.createContext(c);vm.runInContext(script,c);
@@ -193,4 +194,33 @@ test('送信前の駐車確認で取り消して選び直せる。最初のク�
   assert.equal(f.calls.at(-1)[1].order.parking,true);
   f.draft.resolve({ok:true,confirmationCode:code});await f.get('parkingSubmit').onclick();
   assert.equal(f.calls.filter(c=>c[0]==='confirm').length,1);
+});
+
+test('LINEと台帳の応答前に入力でき、古い下書きが届いても入力中の内容を保持する',async()=>{
+  const identity=Promise.withResolvers(), ledger=Promise.withResolvers();
+  let initializations=0;
+  const f=fixture({resume:true,init:()=>{initializations++;return identity.promise;},beforeForm:()=>ledger.promise});
+  const loading=f.run('load()');
+  assert.equal(f.get('entry').hidden,false);
+  const button=f.get('entry').querySelector('[type=submit]');
+  assert.equal(button.disabled,true);
+  const name=f.get('children').querySelector('[name=child]');
+  name.value='入力中';name.dispatchEvent(new f.dom.Event('input',{bubbles:true}));
+  await f.run('load()');assert.equal(initializations,1);assert.equal(f.calls.length,0);
+  identity.resolve();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(f.calls.map(c=>c[0]),['form']);assert.equal(button.disabled,true);
+  f.get('entry').onsubmit({preventDefault(){}});assert.equal(f.calls.length,1);
+  ledger.resolve();await loading;
+  assert.equal(f.get('entry').hidden,false);assert.equal(name.value,'入力中');assert.equal(button.disabled,false);
+  assert.equal(f.get('review').hidden,true);assert.equal(f.get('parkingUpdate').disabled,false);
+});
+test('LINE接続の失敗後に、入力中の名前を残して接続を再試行できる',async()=>{
+  let attempts=0;
+  const f=fixture({init:async()=>{if(++attempts===1)throw new Error('offline');}});
+  await f.run('load()');
+  const name=f.get('children').querySelector('[name=child]');name.value='再試行';
+  assert.equal(f.get('entry').hidden,false);assert.equal(f.get('reload').hidden,false);
+  assert.equal(f.get('entry').querySelector('[type=submit]').disabled,true);
+  await f.get('reload').onclick();
+  assert.equal(attempts,2);assert.equal(name.value,'再試行');assert.equal(f.get('entry').querySelector('[type=submit]').disabled,false);
 });

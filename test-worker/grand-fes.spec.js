@@ -55,6 +55,15 @@ it.each(['/apply?activity=grand-fes-2027','/apply?liff.state=%2F%3Factivity%3Dgr
     expect(page).not.toContain('__ACTIVITY_LIFF_ID__');
   });
 
+it.each(['/apply?activity=grand-fes-2027&rehearsal=test','/apply?liff.state=%2F%3Factivity%3Dgrand-fes-2027%26rehearsal%3Dtest'])(
+  '実機テストURLと一次リダイレクトでLINEのCDNを待たずにフォームを起動する %s',async path=>{
+    const response=await request(path), html=await response.text();
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(html).not.toContain('<script defer src="https://static.line-scdn.net/liff');
+    expect(html).toContain('showRehearsalEntry()');
+    expect(html).not.toContain('__ACTIVITY_LIFF_ID__');
+  });
+
 it('他の募集の既存画面を維持する', async () => {
   expect(await (await request('/apply?activity=other')).text()).not.toContain('<title>GRAND FES');
 });

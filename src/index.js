@@ -155,7 +155,15 @@ export default {
       const params = state.includes('?') ? state.slice(state.indexOf('?') + 1) : state;
       if ((url.searchParams.get('activity') || new URLSearchParams(params).get('activity')) === 'grand-fes-2027') {
         const { default: template } = await import('./grand-fes.html');
-        return html_(template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID));
+        const page=template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID);
+        if (url.searchParams.has('rehearsal') || new URLSearchParams(params).has('rehearsal')) {
+          // Start the form independently from LINE's CDN on the staff rehearsal route.
+          const response=html_(page.replace('<script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>',
+            '<link rel="preconnect" href="https://static.line-scdn.net">'));
+          response.headers.set('cache-control','no-store');
+          return response;
+        }
+        return html_(page);
       }
       return html_(buildActivityApplicationHtml_(ACTIVITY_LIFF_ID));
     }
