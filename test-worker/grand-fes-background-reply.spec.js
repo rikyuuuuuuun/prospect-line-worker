@@ -2,12 +2,14 @@ import {env,exports} from 'cloudflare:workers';
 import {reset,runInDurableObject,runDurableObjectAlarm} from 'cloudflare:test';
 import {afterEach,expect,it,vi} from 'vitest';
 import worker from '../src/worker.js';
+import {consumeLineWebhookBatch_} from '../src/index.js';
 import {contracts} from '../fixtures/grand-fes-order-contract.mjs';
 import {draftObject} from '../src/grand-fes-background-reply.js';
 
 const time=Date.parse('2026-12-20T12:01:00+09:00');
 const user='U'+'1'.repeat(32),code='b'.repeat(32),route='b/tsuruse',editor='a'.repeat(32);
-const trigger='グランドフェスに申し込みました',ctx={exports,waitUntil(){}};
+const mirrorTasks=[];
+const trigger='グランドフェスに申し込みました',ctx={exports,waitUntil(p){mirrorTasks.push(p);}};
 const queue=[];
 const auth={...env,LINE_WEBHOOK_MODE:'sync',LINE_SECRET_B_MEIHO:'other-secret',GRAND_FES_RECEIPTS:{send:async q=>queue.push(q)}};
 const post=(path,body,headers={})=>worker.fetch(new Request('https://mock.invalid/'+path,{method:'POST',body:JSON.stringify(body),headers}),auth,ctx);
@@ -17,7 +19,7 @@ async function hook({venue=route,who=user,secret=auth.LINE_SECRET_B_TSURUSE,id='
   const sig=await crypto.subtle.sign('HMAC',key,enc.encode(JSON.stringify(body)));
   return post('line/'+venue,body,{'x-line-signature':btoa(String.fromCharCode(...new Uint8Array(sig)))});
 }
-afterEach(async()=>{queue.length=0;vi.restoreAllMocks();await reset();});
+afterEach(async()=>{await Promise.all(mirrorTasks.splice(0));queue.length=0;vi.restoreAllMocks();await reset();});
 async function setup({cached=false}={}) {
   const sent=[],batches=[],marks=[],lookups=[],issued=new Map();
   const clock=vi.spyOn(Date,'now').mockReturnValue(time);
@@ -125,4 +127,34 @@ it('two already accepted devices with reversed unnumbered signals never return t
   f.tick(40);await hook({id:'second',at:time+30});await hook({id:'first',at:time+25});
   await f.alarm();expect(f.sent).toHaveLength(0);expect(f.batches).toHaveLength(2);
   const r=await f.ledger.cachedReceipts(user,route,undefined,false);expect(r.receipts.map(row=>row.id)).toEqual(['GF27-001','GF27-002']);
+});
+
+it('a handwritten signal recovers a failed enqueue; redelivery produces one staff entry and one free reply',async()=>{
+  const venue='a/saitama-shibakawa',secret='test-secret',sent=[],eventId='manual-retry-001';
+  const flags=[auth.ASSISTANT_ENABLED,auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA];
+  auth.ASSISTANT_ENABLED='true';auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA=secret;
+  vi.spyOn(Date,'now').mockReturnValue(time);
+  vi.spyOn(auth.GRAND_FES_RECEIPTS,'send').mockRejectedValueOnce(Error('temporary queue delay'));
+  vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
+    if(String(url).endsWith('/oauth2/v3/token'))return Response.json({access_token:'mock-token'});
+    const payload=JSON.parse(init.body);
+    if(String(url).endsWith('/message/reply')) {sent.push(payload);return Response.json({});}
+    expect(new URL(url).hostname).toBe('gas.invalid');expect(payload.source).toBe('grand_fes_requested_receipts');
+    return Response.json({ok:true,venueVerified:true,transport:'reply-only',receipts:[
+      {to:user,route:venue,id:'GF27-001',channelId:'1656472703',ledgerRoute:venue,ledgerKey:'mock-ledger',
+       retryKey:crypto.randomUUID(),text:'【GRAND FES 2027　申込控え】\n受付番号 GF27-001'}]});
+  });
+  try {
+    const emit=()=>hook({venue,secret,id:eventId});
+    expect((await emit()).status).toBe(502);expect(queue).toHaveLength(0);
+    expect((await emit()).status).toBe(200);expect((await emit()).status).toBe(200);
+    await Promise.all(mirrorTasks.splice(0));
+    const inbox=exports.AssistantInbox.getByName('prospect-a-team-inbox-v1');
+    const records=(await inbox.list()).messages;expect(records).toHaveLength(1);expect(records[0].body).toBe(trigger);
+    const items=queue.map(body=>({body,attempts:1,ack:vi.fn(),retry:vi.fn()}));
+    await consumeLineWebhookBatch_({queue:'prospect-grand-fes-receipts',messages:items},auth,ctx);
+    for(const m of items.filter(m=>m.retry.mock.calls.length)) await consumeLineWebhookBatch_({
+      queue:'prospect-grand-fes-receipts',messages:[{...m,attempts:2}]},auth,ctx);
+    expect(sent).toHaveLength(1);expect(sent[0].replyToken).toBe('token-'+eventId);
+  } finally {[auth.ASSISTANT_ENABLED,auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA]=flags;}
 });
