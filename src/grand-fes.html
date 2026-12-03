@@ -186,10 +186,8 @@ button[aria-busy="true"]::before{content:"";display:inline-block;width:.85em;hei
 <div class="actions"><button type="button" class="primary" id="confirm">この内容で申し込む</button><button type="button" id="edit">入力内容を変更する</button></div></section>
 <dialog id="parkingDialog" aria-labelledby="parkingQuestion" aria-describedby="parkingExplanation">
   <h2 id="parkingQuestion" tabindex="-1"></h2><p id="parkingExplanation"></p>
-  <p id="chatConsentHelp" class="help" hidden>受付確定後に確認メッセージを送り、会場の公式LINEと確認できた場合に控えを残します。</p>
   <div class="dialog-actions">
-    <button type="button" class="primary" id="parkingSubmitWithReceipt" hidden>申し込んで、このトークに控えを残す</button>
-    <button type="button" class="primary" id="parkingSubmit"></button>
+    <button type="button" class="primary" id="parkingSubmit">申し込む</button>
     <button type="button" id="parkingBack">前画面に戻る</button>
   </div>
 </dialog>
@@ -648,13 +646,13 @@ function venueUrl(info,id) {
   if(!target || info.keyword!==receiptKeyword(id)) throw Error('venue');
   return 'https://line.me/R/oaMessage/'+encodeURIComponent(target[1])+'/?'+encodeURIComponent(info.keyword);
 }
-function receiptActions(detail,r) {
+function receiptActions(detail,r,automatic) {
   const validId=rehearsal ? /^TEST-GF27-\d{3}$/ : /^GF27-(?:\d{3}|[A-F0-9]{8}-[A-F0-9]{4})$/;
   if(!user || !validId.test(r.id)) return;
   const row=document.createElement('div');row.className='actions';
   const save=document.createElement('button'),open=document.createElement('button');
   save.type=open.type='button';save.className='primary';open.className='secondary';
-  save.textContent='このトークに控えを残す';open.textContent='会場の公式LINEで控えを受け取る';
+  save.textContent='申込控えを受け取る';open.textContent='会場の公式LINEで控えを受け取る';
   const explanation=document.createElement('p'),venueHelp=document.createElement('p'),message=document.createElement('p');
   explanation.className=venueHelp.className=message.className='help';message.setAttribute('role','status');
   explanation.textContent='最初に、送信先を確認するメッセージをこのトークに送ります。';
@@ -662,11 +660,14 @@ function receiptActions(detail,r) {
   let preferOfficial=false;
   const display=()=>{
     const marked=deliveredState(r.id);
+    const sending=activeReceipts.has(r.id);
+    row.hidden=venueHelp.hidden=sending || (automatic && marked==='sent');
     save.hidden=!personalChat() || !confirmedText(r) || Boolean(marked);
     save.className=save.hidden || preferOfficial?'secondary':'primary';
     open.className=(save.hidden || preferOfficial) && marked!=='sent'?'primary':'secondary';
-    explanation.hidden=save.hidden;
-    if(marked==='sent') notice(message,'会場の公式LINEのトークに控えを残しました。');
+    explanation.hidden=row.hidden || save.hidden;
+    if(sending) notice(message,'LINEに申込控えを送信しています。');
+    else if(marked==='sent') notice(message,'会場の公式LINEのトークに控えを残しました。');
     else if(marked==='started') notice(message,'送信結果を確認できませんでした。会場の公式LINEのトークをご確認ください。');
   };
   const owner=user,view=receiptView;
@@ -684,7 +685,7 @@ function receiptActions(detail,r) {
   };
   save.onclick=async()=>{
     if(!current() || !personalChat() || !confirmedText(r) || save.disabled || activeReceipts.has(r.id) || deliveredState(r.id)) return;
-    activeReceipts.add(r.id);save.disabled=true;save.setAttribute('aria-busy','true');
+    activeReceipts.add(r.id);save.disabled=true;save.setAttribute('aria-busy','true');display();
     const focus=receiptFocus,start=performance.now();
     let posting=false;
     const valid=()=>current() && focus===receiptFocus && !document.hidden && personalChat() && performance.now()-start<18000;
@@ -748,8 +749,9 @@ function showAccepted(data,preserveDraft=false,sendId) {
     const summary = document.createElement('summary');
     summary.textContent = [receipt.children?.map(child=>child.name).join('・'),'受付番号 '+receipt.id].filter(Boolean).join('　');
     detail.append(summary);
-    const send=receiptActions(detail,receipt);
-    if(i===0 && receipt.id===sendId) sendSelected=send;
+    const automatic=i===0 && receipt.id===sendId;
+    const send=receiptActions(detail,receipt,automatic);
+    if(automatic) sendSelected=send;
     const event = document.createElement('p');
     event.textContent = [receipt.event,receipt.hours].filter(Boolean).join('　');
     detail.append(event);
@@ -899,10 +901,10 @@ async function load() {
 
 function parkingReview(order) {
   const previous=el('parking').disabled && settings.history?.find(r=>['確保','キャンセル待ち'].includes(r.parking));
-  if (previous) return {choice:'先の申込で'+(previous.parking==='確保'?'1台確保済み':'キャンセル待ち登録済み'),note:'今回は駐車枠を追加しません。先の受付番号は '+previous.id+' です。',submit:'駐車枠を追加せず申し込む',previous:true};
-  if (!order.parking) return {choice:'希望しない',note:'今回は会場の駐車場を申し込みません。',submit:'駐車場なしで申し込む'};
-  if (settings.parkingFull || ['full','priority','waiting'].includes(settings.parkingAvailability?.state)) return {choice:'キャンセル待ちを希望する',note:'現在、駐車場は満車または先にお待ちの方がいます。駐車場の受付結果は申込控えでご確認ください。',submit:'キャンセル待ちを希望して申し込む'};
-  return {choice:'1台希望する',note:'送信時に満車の場合はキャンセル待ちになります。駐車場の受付結果は申込控えでご確認ください。',submit:'駐車場を1台希望して申し込む'};
+  if (previous) return {choice:'先の申込で'+(previous.parking==='確保'?'1台確保済み':'キャンセル待ち登録済み'),note:'今回は駐車枠を追加しません。先の受付番号は '+previous.id+' です。'};
+  if (!order.parking) return {choice:'希望しない',note:'今回は会場の駐車場を申し込みません。'};
+  if (settings.parkingFull || ['full','priority','waiting'].includes(settings.parkingAvailability?.state)) return {choice:'キャンセル待ちを希望する',note:'現在、駐車場は満車または先にお待ちの方がいます。駐車場の受付結果は申込控えでご確認ください。'};
+  return {choice:'1台希望する',note:'送信時に満車の場合はキャンセル待ちになります。駐車場の受付結果は申込控えでご確認ください。'};
 }
 function reviewText(tag,style,text) {
   const node=document.createElement(tag);
@@ -940,10 +942,6 @@ function openParkingConfirmation() {
   const parking=parkingReview(pending);
   el('parkingQuestion').textContent='駐車場は「'+parking.choice+'」でよろしいですか？';
   el('parkingExplanation').textContent=parking.note;
-  const canPost=personalChat();
-  el('parkingSubmitWithReceipt').hidden=el('chatConsentHelp').hidden=!canPost;
-  el('parkingSubmit').textContent=canPost?'申し込みだけする':parking.submit;
-  el('parkingSubmit').className=canPost?'secondary':'primary';
   dialog.showModal(); el('parkingQuestion').focus();
 }
 function closeParkingConfirmation() {
@@ -953,12 +951,8 @@ function closeParkingConfirmation() {
 el('parkingBack').onclick=()=>{closeParkingConfirmation();el('confirm').focus();};
 el('parkingSubmit').onclick=()=>{
   if(!el('parkingDialog').open) return;
-  closeParkingConfirmation();return confirmOrder();
-};
-el('parkingSubmitWithReceipt').onclick=()=>{
-  if(!el('parkingDialog').open || el('parkingSubmitWithReceipt').hidden || !personalChat()) return;
-  closeParkingConfirmation();
-  return confirmOrder({owner:user,focus:receiptFocus});
+  const chat=personalChat() ? {owner:user,focus:receiptFocus} : undefined;
+  closeParkingConfirmation();return confirmOrder(chat);
 };
 el('confirm').onclick=openParkingConfirmation;
 
@@ -1044,12 +1038,16 @@ function showSubmitted(sent,consent) {
   status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
   scheduleReceipt(sent,0);
 }
+function receiptCheckLimit() {
+  // Give a foreground LINE submission time to receive its receipt even during the opening rush.
+  return sendOnConfirmation ? 10 : grace.length;
+}
 function scheduleReceipt(sent,index) {
   nextReceiptCheck=index;
-  if(index>=grace.length) return;
+  if(index>=receiptCheckLimit()) return;
   receiptTimer=setTimeout(()=>{
     if(sentConfirmation===sent && !document.hidden) void checkSubmittedReceipt(index+1);
-  },grace[index]);
+  },grace[Math.min(index,grace.length-1)]);
 }
 async function confirmOrder(consent) {
   if(submitting || !pending || sentConfirmation || !ready) return;
@@ -1106,7 +1104,7 @@ async function checkSubmittedReceipt(next=nextReceiptCheck) {
     if(sentConfirmation!==sent) return;
     if(error.message==='fes_child_registered'){rememberSent(null);sentConfirmation=null;await load();return;}
     if(error.message==='fes_no_receipt') {
-      el('checkResult').textContent=next<grace.length ? '受付番号はまだ発行されていません。少しお待ちください。' :
+      el('checkResult').textContent=next<receiptCheckLimit() ? '受付番号はまだ発行されていません。少しお待ちください。' :
         '控えを準備しています。少し時間をおいて「受付状況を確認する」を押してください。';
     } else el('checkResult').textContent=friendly(error);
     if(Number.isInteger(next)) scheduleReceipt(sent,next);
