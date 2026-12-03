@@ -1001,7 +1001,8 @@ async function handleGrandFes_(request, env, action,ctx) {
       // Older open LIFF tabs still expect the full receipt. Current tabs need
       // only the ID for the signed in-chat delivery retry.
       if (body.statusOnly === true && result.receipt) {
-        return json_({...result, receipt:{id:result.receipt.id}}, 200);
+        const {id,canReceiveInVenue}=result.receipt;
+        return json_({...result,receipt:{id,...(typeof canReceiveInVenue==='boolean'?{canReceiveInVenue}:{})}},200);
       }
       return json_(result, 200);
     }
