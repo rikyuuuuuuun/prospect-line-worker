@@ -1,6 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import {childNameKey,fesOpen,validateFesOrder} from './grand-fes-order.js';
 import {chatProofNamespace,createProof,updateProof} from './grand-fes-chat-proof.js';
+import {draftNamespace,saveReplyDraft,recordReplySignal,finishReplyOrder} from './grand-fes-background-reply.js';
+import {replyToGrandFesSubmission_} from './index.js';
 
 const seqKey=n=>String(n).padStart(8,'0');
 const publicState=r=>r ? {state:r.state,code:r.code,at:r.at,...(r.id?{id:r.id}:{}),...(r.reason?{reason:r.reason}:{})} : {state:'missing'};
@@ -33,6 +35,8 @@ export async function fesGas(env,route,body) {
 }
 
 export class GrandFesIntake extends DurableObject {
+  prepareReplyDraft(user,test,input) { return saveReplyDraft(this.ctx.storage,user,test,input); }
+  receiveReplySignal(user,event) { return recordReplySignal(this.ctx.storage,user,event); }
   createChatProof(owner,route,id) {
     return createProof(this.ctx.storage,owner,route,id);
   }
@@ -230,6 +234,11 @@ export class GrandFesIntake extends DurableObject {
   }
   async alarm() {
     const objectName=this.ctx.id?.name;
+    if(objectName?.startsWith(draftNamespace) || (!objectName && await this.ctx.storage.get('reply-order'))) {
+      return finishReplyOrder(this.ctx.storage,test=>intakeFor(this.ctx,test),
+        (route,body)=>fesGas(this.env,route,JSON.stringify(body)),
+        (body,rows)=>replyToGrandFesSubmission_(this.env,body,rows),this.env.GRAND_FES_INTAKE==='legacy');
+    }
     if(objectName?.startsWith(chatProofNamespace) || (!objectName && await this.ctx.storage.get('chat-proof'))) {
       await this.ctx.storage.delete('chat-proof');
       return;

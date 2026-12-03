@@ -193,7 +193,7 @@ button[aria-busy="true"]::before{content:"";display:inline-block;width:.85em;hei
 </dialog>
 
 <section id="submitted" hidden aria-labelledby="submittedTitle"><h2 id="submittedTitle" tabindex="-1">申し込みを送信しました</h2>
-<p id="submittedInfo">申込控えを準備しています。このままお待ちください。画面を閉じた場合は、申込に使ったLINEで同じリンクを開くと控えを確認できます。</p>
+<p id="submittedInfo"></p>
 <div class="actions"><button id="checkReceipt" type="button" class="primary">受付状況を確認する</button><button id="toChat" type="button" class="secondary">LINEのトークに戻る</button></div>
 <p id="checkResult" class="help" role="status"></p><button type="button" class="secondary" id="sendAgain" hidden>同じ申込を再送する</button>
 </section>
@@ -337,7 +337,7 @@ async function request(action,data={},get=false) {
   try {
     const response=await fetch('/api/grand-fes/'+action,get ? {cache:'no-store',signal:controller.signal} :
       {method:'POST',headers:{'content-type':'application/json'},cache:'no-store',signal:controller.signal,
-        body:JSON.stringify({clientVersion:boot.version,...(rehearsal?{rehearsalInvite}:{}),...data})});
+        keepalive:action==='order',body:JSON.stringify({clientVersion:boot.version,...(rehearsal?{rehearsalInvite}:{}),...data})});
     let value;
     try{value=await response.json();}catch(e){if(response.ok) throw e;value={};}
     if(!response.ok || (!get && !value.ok)) {
@@ -646,7 +646,7 @@ function venueUrl(info,id) {
   if(!target || info.keyword!==receiptKeyword(id)) throw Error('venue');
   return 'https://line.me/R/oaMessage/'+encodeURIComponent(target[1])+'/?'+encodeURIComponent(info.keyword);
 }
-function receiptActions(detail,r,automatic) {
+function receiptActions(detail,r,automatic,backgroundDelivery) {
   const validId=rehearsal ? /^TEST-GF27-\d{3}$/ : /^GF27-(?:\d{3}|[A-F0-9]{8}-[A-F0-9]{4})$/;
   if(!user || !validId.test(r.id)) return;
   const row=document.createElement('div');row.className='actions';
@@ -661,13 +661,13 @@ function receiptActions(detail,r,automatic) {
   const display=()=>{
     const marked=deliveredState(r.id);
     const sending=activeReceipts.has(r.id);
-    row.hidden=venueHelp.hidden=sending || (automatic && marked==='sent');
-    save.hidden=!personalChat() || !confirmedText(r) || Boolean(marked);
+    row.hidden=venueHelp.hidden=sending || (automatic && marked==='sent') || backgroundDelivery==='accepted';
+    save.hidden=Boolean(backgroundDelivery) || !personalChat() || !confirmedText(r) || Boolean(marked);
     save.className=save.hidden || preferOfficial?'secondary':'primary';
     open.className=(save.hidden || preferOfficial) && marked!=='sent'?'primary':'secondary';
     explanation.hidden=row.hidden || save.hidden;
     if(sending) notice(message,'LINEに申込控えを送信しています。');
-    else if(marked==='sent') notice(message,'会場の公式LINEのトークに控えを残しました。');
+    else if(marked==='sent' || backgroundDelivery==='accepted') notice(message,'会場の公式LINEのトークに控えを残しました。');
     else if(marked==='started') notice(message,'送信結果を確認できませんでした。会場の公式LINEのトークをご確認ください。');
   };
   const owner=user,view=receiptView;
@@ -729,7 +729,7 @@ function receiptActions(detail,r,automatic) {
   message.hidden=true;display();row.append(save,open);detail.append(row,explanation,message,venueHelp);
   return save.onclick;
 }
-function showAccepted(data,preserveDraft=false,sendId) {
+function showAccepted(data,preserveDraft=false,sendId,backgroundId) {
   receiptView++;
   sendOnConfirmation=undefined;
   clearTimeout(receiptTimer);
@@ -750,7 +750,8 @@ function showAccepted(data,preserveDraft=false,sendId) {
     summary.textContent = [receipt.children?.map(child=>child.name).join('・'),'受付番号 '+receipt.id].filter(Boolean).join('　');
     detail.append(summary);
     const automatic=i===0 && receipt.id===sendId;
-    const send=receiptActions(detail,receipt,automatic);
+    const backgroundDelivery=receipt.id===backgroundId ? data.delivery||'available' : undefined;
+    const send=receiptActions(detail,receipt,automatic,backgroundDelivery);
     if(automatic) sendSelected=send;
     const event = document.createElement('p');
     event.textContent = [receipt.event,receipt.hours].filter(Boolean).join('　');
@@ -834,8 +835,8 @@ function restoreLegacy(data) {
       missingGender?'前回の入力を表示しました。お子さまごとに性別を選んでください。':
       missingPhoneOrQty?'前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。':'前回の入力を表示しました。今回申し込む内容をご確認ください。');
   } else {
-    showReview(order());
     legacyDraft={code:draft.confirmationCode,input:JSON.stringify(order()),additional,until:now()+draft.remainingMs};
+    showReview(order());
     status('前回の入力内容を表示しました。内容を確認して送信してください。');
   }
   return true;
@@ -942,6 +943,10 @@ function openParkingConfirmation() {
   const parking=parkingReview(pending);
   el('parkingQuestion').textContent='駐車場は「'+parking.choice+'」でよろしいですか？';
   el('parkingExplanation').textContent=parking.note;
+  if(replyDraft?.until && now()>=replyDraft.until-5000) prepareBackgroundReply(pending);
+  const draft=replyDraft,button=el('parkingSubmit');
+  button.disabled=Boolean(draft && !draft.finished);
+  if(button.disabled) draft.ready.finally(()=>{if(replyDraft===draft) button.disabled=false;});
   dialog.showModal(); el('parkingQuestion').focus();
 }
 function closeParkingConfirmation() {
@@ -975,6 +980,36 @@ el('entry').onsubmit = event => {
 function showReview(o) {
   renderOrderReview(o);
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('reviewHeading').focus(); el('review').scrollIntoView({block:'start'});
+  prepareBackgroundReply(o);
+}
+let replyDraft;
+function prepareBackgroundReply(input) {
+  replyDraft=undefined;
+  if(!personalChat() || !user || user!==decodedUser() || readSent()) return;
+  const draft={input,owner:user};
+  replyDraft=draft;
+  draft.ready=chatTimeout((async()=>{
+    if((await client.permission.query('chat_message.write'))?.state!=='granted') return;
+    const resumable=legacyDraft && legacyDraft.until>now() && legacyDraft.additional===additional && legacyDraft.input===JSON.stringify(input);
+    const code=resumable ? legacyDraft.code : hex(crypto.getRandomValues(new Uint8Array(16)));
+    const hash=await fingerprint(input);
+    if(replyDraft!==draft) return;
+    const identityProof=await getProof();
+    const info=await request('prepare-order',{user:draft.owner,identityProof,code,order:input,additional,venueLink});
+    if(!draft.finished && info.code===code && info.until>now()) {
+      draft.intent={code,at:Date.now(),hash,scoped:true};
+      draft.until=info.until;
+    }
+  })(),6000).catch(()=>{}).finally(()=>{draft.finished=true;});
+}
+function signalReply(draft) {
+  if(!draft.signal) {
+    const eventName=rehearsal?'グランドフェステスト':'グランドフェス';
+    const text=eventName+' 申込受付\n照合番号 '+draft.intent.code+'\n控えが届かない場合は、会場の公式LINEで「'+eventName+'控え」と送ってください。';
+    try {draft.signal=chatTimeout(client.sendMessages([{type:'text',text}])).then(()=>true,()=>false);}
+    catch(_){draft.signal=Promise.resolve(false);}
+  }
+  return draft.signal;
 }
 function restoreInputs(o) {
   el('children').replaceChildren();
@@ -1035,6 +1070,9 @@ function showSubmitted(sent,consent) {
   el('children').replaceChildren();el('reviewChildren').replaceChildren();el('reviewPhone').textContent='';
   el('review').hidden=el('entry').hidden=el('reload').hidden=el('saved').hidden=true;
   el('submitted').hidden=false;el('sendAgain').hidden=true;el('checkResult').textContent='';
+  el('submittedInfo').textContent=sent.replyRequested
+    ? '会場の公式LINEから申し込んだ方は、この画面を閉じても大丈夫です。受付が確定すると、控えがトークに届きます。'
+    : '申込控えを準備しています。同じ申込リンクからも受付状況を確認できます。';
   status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
   scheduleReceipt(sent,0);
 }
@@ -1056,28 +1094,35 @@ async function confirmOrder(consent) {
   const input=pending;
   try {
     if(windowState()!=='open') throw Error('fes_closed');
-    const hash=await fingerprint(input);
+    const draft=replyDraft?.input===input ? replyDraft : null;
+    if(draft && !draft.finished) await draft.ready;
+    const staged=draft?.intent && draft.until>now() && draft.owner===decodedUser() && draft.owner===user;
+    const hash=staged ? draft.intent.hash : await fingerprint(input);
     let intent=readSent();
     if(intent && intent.hash!==hash) {
       if(await previousAccepted(intent)) return;
       intent=null;
     }
+    if(!intent && staged) intent=draft.intent;
     if(!intent) {
       const unchanged=legacyDraft && legacyDraft.until>now() && legacyDraft.additional===additional && legacyDraft.input===JSON.stringify(input);
       const code=unchanged?legacyDraft.code:hex(crypto.getRandomValues(new Uint8Array(16)));
       intent={code,at:Date.now(),hash,scoped:true};
     }
     edited=true;saveInput();rememberSent(intent);
+    // Both requests start from the final tap. The signed LINE event can submit the
+    // prepared order on its own if the in-app browser closes before the HTTP POST.
+    const signal=staged && intent.code===draft.intent.code && personalChat() && !document.hidden ? signalReply(draft) : null;
     const result=await api('order',{code:intent.code,order:input,additional,venueLink});
     if(result.state==='rejected') throw Error(result.reason);
     if(!['pending','review','confirmed'].includes(result.state) || !/^[a-f0-9]{32}$/.test(result.code)) throw Error('fes_unavailable');
-    const sent={...intent,code:result.code,legacy:result.legacy===true,
+    const sent={...intent,code:result.code,legacy:result.legacy===true,replyRequested:Boolean(signal && await signal && intent.code===result.code && !result.legacy),
       ...(result.state==='confirmed' && result.id ? {acceptedId:result.id}: {})};
     rememberSent(sent);
     // A duplicate can refer to an older sibling. Only a new pending submission
     // for this click may carry the non-persisted request to send its receipt.
     const newPending=result.state==='pending' && (sent.code===intent.code || sent.legacy);
-    showSubmitted(sent,consent && newPending ? {...consent,code:sent.code} : undefined);
+    showSubmitted(sent,!signal && consent && newPending ? {...consent,code:sent.code} : undefined);
   }catch(error){status(friendly(error),true);}
   finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
@@ -1098,7 +1143,7 @@ async function checkSubmittedReceipt(next=nextReceiptCheck) {
         consent.focus===receiptFocus && !document.hidden && personalChat() &&
         state.state==='confirmed' && consent.code===state.code && sent.code===state.code &&
         state.id===data.receipt?.id && !settings.history?.some(r=>r.id===state.id);
-      await showAccepted(data,false,canSend ? state.id : undefined);
+      await showAccepted(data,false,canSend ? state.id : undefined,sent.replyRequested ? state.id : undefined);
     }
   }catch(error){
     if(sentConfirmation!==sent) return;
