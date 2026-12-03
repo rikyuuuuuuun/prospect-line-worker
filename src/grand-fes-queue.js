@@ -114,7 +114,8 @@ async function handleKeyword(message,env,routes,forward,tokens,ctx) {
     confirmed=previous==='sent';
     if(previous==='done' || previous==='closed') {finish('already_handled');return;}
     if(!confirmed && !usableNow(q)) {finish('reply_expired');return;}
-    const data=await forward(env,q.route,JSON.stringify({source:'grand_fes_requested_receipts',transport:'reply-only',
+    const data=await store.cachedReceipts(q.user,q.route,q.id,q.test) ??
+      await forward(env,q.route,JSON.stringify({source:'grand_fes_requested_receipts',transport:'reply-only',
       user:q.user,eventId:q.eventId,test:q.test,at:q.at,...(q.id?{receiptId:q.id}:{})}),1);
     if(!data?.ok) throw Error('fes_keyword_read');
     // Previous gateways could return the same owner's receipts from other venues.
@@ -141,6 +142,7 @@ async function handleKeyword(message,env,routes,forward,tokens,ctx) {
       }
       await store.receiptCheckpoint(key,'sent');
       confirmed=true;
+      await store.forgetReceipts(included.map(r=>r.id));
     }
     // Only the free reply's actual members are marked. A later sibling can have appeared since delivery.
     const marks=[];

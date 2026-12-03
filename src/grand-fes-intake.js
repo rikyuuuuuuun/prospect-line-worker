@@ -5,6 +5,24 @@ import {draftNamespace,saveReplyDraft,recordReplySignal,finishReplyOrder} from '
 import {replyToGrandFesSubmission_} from './index.js';
 
 const seqKey=n=>String(n).padStart(8,'0');
+const receiptLifetime=15*60000;
+const receiptExpiry=(id,until)=>'expiry:'+String(until).padStart(13,'0')+':'+id;
+function validCachedReceipt(row,record) {
+  return row && row.to===record.entry.user && !record.entry.form && row.id===record.id &&
+    (record.test?/^TEST-GF27-\d{3}$/:/^GF27-\d{3}$/).test(row.id) &&
+    typeof row.text==='string' && typeof row.route==='string' && row.route.length>0 &&
+    typeof row.ledgerKey==='string' && typeof row.ledgerRoute==='string' && typeof row.retryKey==='string';
+}
+async function forgetReceipt(tx,id) {
+  const r=await tx.get('receipt:'+id);
+  if(r) await tx.delete(['receipt:'+id,receiptExpiry(id,r.until)]);
+}
+async function removeExpired(tx,now) {
+  for(const [key,id] of await tx.list({prefix:'expiry:'})) {
+    if(Number(key.slice(7,20))>now) break;
+    await forgetReceipt(tx,id);await tx.delete(key);
+  }
+}
 const publicState=r=>r ? {state:r.state,code:r.code,at:r.at,...(r.id?{id:r.id}:{}),...(r.reason?{reason:r.reason}:{})} : {state:'missing'};
 const telemetry=(stage,result,count,started,extra={})=>console.log(JSON.stringify({
   event:'grand_fes_'+stage,result,count,ms:Date.now()-started,...extra
@@ -71,11 +89,37 @@ export class GrandFesIntake extends DurableObject {
     const bytes=await crypto.subtle.sign('HMAC',await this.hashKey,encoder.encode('grand-fes-intake-v1\n'+value));
     return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
   }
+  async cachedReceipts(user,route,id,test) {
+    const owner=await this.digest('owner:'+user);
+    return this.ctx.storage.transaction(async tx=>{
+      let ids=id?[id]:null;
+      if(!ids) {
+        const history=await tx.get('history:'+owner+':'+route);
+        if(!history||history.version!==await tx.get('history-version:'+owner)) return null;
+        ids=history.ids;
+      }
+      if(!ids.length) return null;
+      const rows=await tx.get(ids.map(value=>'receipt:'+value)),receipts=[];
+      for(const value of ids) {
+        if(value.startsWith('TEST-')!==test) return null;
+        const saved=rows.get('receipt:'+value);
+        if(!saved||saved.row.to!==user) return null;
+        if(saved.until<=Date.now()) {await forgetReceipt(tx,value);return null;}
+        if(saved.row.route!==route) return id?{ok:true,venueVerified:true,transport:'reply-only',receipts:[]}:null;
+        receipts.push(saved.row);
+      }
+      return {ok:true,venueVerified:true,transport:'reply-only',receipts};
+    });
+  }
+  async forgetReceipts(ids) {
+    await this.ctx.storage.transaction(async tx=>{for(const id of ids) await forgetReceipt(tx,id);});
+  }
   async noteLegacy(user,id,code) {
     if(!/^U[\da-f]{32}$/i.test(user)||!/^(?:TEST-)?GF27-\d{3}$/.test(id)) return;
     const owner=await this.digest('owner:'+user);
     await this.ctx.storage.transaction(async txn=>{
       await txn.put('legacy:'+owner,{state:'confirmed',legacy:true,id});
+      await txn.delete('history-version:'+owner);
       if(code) await txn.put('legacy-code:'+owner+':'+code,{state:'confirmed',legacy:true,id,code});
       const meta=await txn.get('meta')||{seq:0,at:0,pending:0,lastNumber:0};
       meta.lastNumber=Math.max(meta.lastNumber,Number(id.slice(-3)));
@@ -252,6 +296,7 @@ export class GrandFesIntake extends DurableObject {
     // Persist a safety alarm before touching either external system.
     await storage.setAlarm(start+30000);
     try {
+      await storage.transaction(tx=>removeExpired(tx,start));
       const batchLimit=this.v61Until>Date.now()?20:50;
       const pending=await storage.list({prefix:'pending:',limit:batchLimit});
       if(pending.size) {
@@ -291,6 +336,15 @@ export class GrandFesIntake extends DurableObject {
               record.state=outcome.state;
               if(outcome.state==='confirmed') {
                 delete record.reason;record.id=outcome.id;
+                await txn.put('history-version:'+record.owner,record.code);
+                if(validCachedReceipt(outcome.receipt,record)) {
+                  const row=outcome.receipt,until=Date.now()+receiptLifetime;
+                  await txn.put('receipt:'+row.id,{row,until});
+                  await txn.put(receiptExpiry(row.id,until),row.id);
+                  if(Array.isArray(outcome.receiptIds) && outcome.receiptIds.includes(row.id)) {
+                    await txn.put('history:'+record.owner+':'+row.route,{version:record.code,ids:outcome.receiptIds});
+                  }
+                }
               } else {
                 const key='owner:'+record.owner;
                 await txn.put(key,(await txn.get(key)||[]).filter(c=>c!==record.code));
@@ -313,7 +367,10 @@ export class GrandFesIntake extends DurableObject {
         const next=[...(await txn.list({prefix:'pending:',limit:1})).values()][0];
         if(next) {const r=await txn.get('order:'+next);await txn.setAlarm(Date.now()+(r.tries?1000*2**r.tries:1));}
         else if((await txn.list({prefix:'delivery:',limit:1})).size) await txn.setAlarm(Date.now()+1);
-        else await txn.deleteAlarm();
+        else {
+          const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
+          if(first) await txn.setAlarm(Number(first.slice(7,20)));else await txn.deleteAlarm();
+        }
       });
     } catch(_) {
       await storage.transaction(async txn=>{

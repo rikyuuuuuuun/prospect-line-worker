@@ -87,6 +87,7 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   if(Date.now()>=d.until) {await clear();return;}
   if(!event) return;
   if(d.mark) {
+    await store.forgetReceipts([d.mark.id]);
     const out=await gas(event.route,{source:'grand_fes_receipts_mark',entries:[d.mark]});
     if(out?.receipts?.some(r=>r.id===d.mark.id)) await clear();
     return;
@@ -100,7 +101,8 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   const state=await store.state(user,d.code,test);
   if(state.state==='rejected'||state.state==='review') {await clear();return;}
   if(state.state!=='confirmed'||state.code!==d.code||!state.id) return;
-  const data=await gas(event.route,{source:'grand_fes_requested_receipts',transport:'reply-only',
+  const data=await store.cachedReceipts(user,event.route,state.id,test) ??
+    await gas(event.route,{source:'grand_fes_requested_receipts',transport:'reply-only',
     receiptId:state.id,user,test,eventId:event.eventId,at:event.at});
   if(!data?.ok) throw Error('fes_reply_lookup');
   const rows=data.receipts;
