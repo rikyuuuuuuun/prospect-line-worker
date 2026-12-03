@@ -252,11 +252,19 @@ export class GrandFesIntake extends DurableObject {
     // Persist a safety alarm before touching either external system.
     await storage.setAlarm(start+30000);
     try {
-      const pending=await storage.list({prefix:'pending:',limit:20});
+      const batchLimit=this.v61Until>Date.now()?20:50;
+      const pending=await storage.list({prefix:'pending:',limit:batchLimit});
       if(pending.size) {
         const records=await storage.get([...pending.values()].map(code=>'order:'+code));
-        const batch=[...pending.values()].map(code=>records.get('order:'+code));
-        const data=await fesGas(this.env,null,JSON.stringify({source:'grand_fes_confirm_batch',entries:batch.map(r=>r.entry)}));
+        let batch=[...pending.values()].map(code=>records.get('order:'+code));
+        const confirm=rows=>fesGas(this.env,null,JSON.stringify({source:'grand_fes_confirm_batch',entries:rows.map(r=>r.entry)}));
+        let data=await confirm(batch);
+        if(batch.length>20 && data?.ok===false && data.message==='fes_input') {
+          // v61 rejects oversized envelopes before processing any entry. Retry the same leading rows.
+          this.v61Until=Date.now()+60000;
+          batch=batch.slice(0,20);
+          data=await confirm(batch);
+        }
         // An older GAS may acknowledge just the envelope. Only explicit, complete results can retire work.
         if(!data?.ok || !Number.isInteger(data.lastNumber) || data.lastNumber<0 || data.lastNumber>999 ||
           !Array.isArray(data.results) || data.results.length!==batch.length) throw Error('fes_batch_unconfirmed');
