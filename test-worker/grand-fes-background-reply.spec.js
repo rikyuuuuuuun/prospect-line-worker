@@ -158,3 +158,22 @@ it('a handwritten signal recovers a failed enqueue; redelivery produces one staf
     expect(sent).toHaveLength(1);expect(sent[0].replyToken).toBe('token-'+eventId);
   } finally {[auth.ASSISTANT_ENABLED,auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA]=flags;}
 });
+
+it('K: pasted receipts preserve the parent’s cancellation in the A-team inbox without a GAS forward or reply',async()=>{
+  const venue='a/saitama-shibakawa',secret='test-secret';
+  const flags=[auth.ASSISTANT_ENABLED,auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA];
+  auth.ASSISTANT_ENABLED='true';auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA=secret;
+  const origin=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>Response.json({ok:true}));
+  try {
+    const texts=['申込控え','実機テスト控え'].map(heading=>'【GRAND FES 2027　'+heading+'】\n申込内容\n駐車場をキャンセルしたいです');
+    for(const [i,text] of texts.entries()) {
+      const args={venue,secret,id:'receipt-cancel-00'+i,text};
+      expect((await hook(args)).status).toBe(200);
+      expect((await hook(args)).status).toBe(200);
+    }
+    await Promise.all(mirrorTasks.splice(0));
+    const inbox=exports.AssistantInbox.getByName('prospect-a-team-inbox-v1');
+    expect((await inbox.list()).messages.map(m=>m.body).sort()).toEqual(texts.sort());
+    expect(queue).toEqual([]);expect(origin).not.toHaveBeenCalled();
+  } finally {[auth.ASSISTANT_ENABLED,auth.LINE_SECRET_A_SAITAMA_SHIBAKAWA]=flags;}
+});

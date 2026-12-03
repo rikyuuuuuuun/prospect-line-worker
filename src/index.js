@@ -332,7 +332,10 @@ async function separateFesEvents_(ctx,env,routeKey,body) {
     if(await acceptGrandFesChatProof_(event,routeKey,ctx)) continue;
     const text=event?.message?.text;
     if(event?.type==='message' && event.message.type==='text' && typeof text==='string' &&
-      /^【GRAND FES 2027　(?:申込控え|実機テスト控え)】\r?\n/.test(text)) continue;
+      /^【GRAND FES 2027　(?:申込控え|実機テスト控え)】\r?\n/.test(text)) {
+      mirrored.push(event);
+      continue;
+    }
     const keyword=grandFesKeyword(routeKey,[lookupEvent]);
     if(keyword) {
       // A delayed envelope is also removed here: never forward it to a legacy paid sender.
