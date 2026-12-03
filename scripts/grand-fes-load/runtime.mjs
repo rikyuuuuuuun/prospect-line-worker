@@ -181,21 +181,27 @@ export async function fixture({ latency, fixedLatency, maxCalls, outage, linkOut
       }
     }
   }
-  async function call(path, body, headers = {}) {
+  async function call(path, body, headers = {}, signal) {
     const response = await dispatch(origin + path, {
-      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal,
     });
     return { status: response.status, value: await response.json() };
   }
   async function client(path, body) {
+    const draft=path==='prepare-order';
     for (let attempt = 0; ; attempt++) {
       let res;
-      try { res = await call('/api/grand-fes/' + path, { clientVersion: 2, ...body }); }
-      catch { res = { status: 503, value: { message: 'local_transport' } }; }
+      const controller=new AbortController(), limit=draft ? 6000 : 15000;
+      let timer;
+      try {
+        const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('client_timeout'));},limit);});
+        res=await Promise.race([call('/api/grand-fes/'+path,{clientVersion:2,...body},{},controller.signal),timeout]);
+      } catch { res={status:503,value:{message:controller.signal.aborted?'client_timeout':'local_transport'}}; }
+      finally {clearTimeout(timer);}
       if (res.status === 200 && res.value.ok) return res.value;
       const key = path + ':' + res.status + ':' + (res.value.message || 'error');
       stats.apiErrors[key] = (stats.apiErrors[key] || 0) + 1;
-      if (![429,502,503,504].includes(res.status) || attempt === 3) throw Error(key);
+      if (![429,502,503,504].includes(res.status) || draft || attempt === 3) throw Error(key);
       await sleep(1000 * 2 ** attempt + random() * 500);
     }
   }

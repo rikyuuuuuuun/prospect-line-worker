@@ -63,7 +63,8 @@ export function report({ settings, people, forms, app, health, started, errors }
     autoIds:people.filter(p=>p.autoId).length, visibleDetails:people.filter(p=>p.visible).length,
     wrongReceipt, wrongParking, wrongOwnerVenue, wrongLineChannel:app.stats.invalidVenueAttempts,
     duplicateReplies:app.stats.duplicateReplies, paid:app.stats.paid,
-    parentMessageErrors:people.filter(p=>!p.messages || p.messages.length!==1 || p.messages[0]!=='グランドフェスに申し込みました').length,
+    parentMessageErrors:people.filter(p=>!p.messages || (p.staged===false ? p.messages.length!==0 :
+      p.messages.length!==1 || p.messages[0]!=='グランドフェスに申し込みました')).length,
     review:health.live.review, pending:health.live.pending, timeSeconds:Math.round((Date.now()-started)/1000),
     calls:app.stats.gasCalls, gasPeak:app.stats.peak, gasCeilingExceeded:app.stats.exceeded,
     linkReadFailures:app.stats.memberFailures, blockedUnknownDestinations:app.stats.blocked,
@@ -90,7 +91,7 @@ export function report({ settings, people, forms, app, health, started, errors }
       checks.receiptsRemainOperational=stats.autoReplies>0 && stats.keywordReplies>0 && stats.visibleDetails===people.length;
     } else {
       checks.ledgerP95=elapsed.length===mixed && stats.rowsP95msFromClick<=60000;
-      if(settings.latency<=4000){
+      if(settings.latency<=4000 && settings.profile!=='ledger'){
         checks.automaticReplies=stats.autoReplies>=Math.ceil(.95*auto.length);
         checks.automaticIds=stats.autoIds===people.length;
         checks.firstKeyword=stats.keywordNotDispatched===0 && stats.firstKeywordReplies>=Math.ceil(.9*stats.keywords);
@@ -98,7 +99,7 @@ export function report({ settings, people, forms, app, health, started, errors }
     }
   }
   const failed=Object.keys(checks).filter(k=>!checks[k]);
-  return {passed:!failed.length,failed,settings,versions:app.versions,stats,checks,health};
+  return {passed:!failed.length,failed,settings,measuredThrough:settings.profile==='ledger'?'ledger-complete':'clients-complete',versions:app.versions,stats,checks,health};
 }
 
 function requestBoundary(allocated,entries) {

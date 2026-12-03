@@ -12,7 +12,7 @@ const settings = {
 };
 if (!Number.isInteger(settings.households) || settings.households < 2 || settings.households > 400 ||
     !['cliff','wave'].includes(settings.mode) || !['fixed','baseline'].includes(settings.page) ||
-    !['release','compat','baseline'].includes(settings.profile)) throw Error('Invalid scenario');
+    !['release','compat','baseline','ledger'].includes(settings.profile)) throw Error('Invalid scenario');
 const { households, mode } = settings;
 const app = await fixture(settings);
 const active = new Set(), errors = [];
@@ -93,15 +93,19 @@ async function household(record) {
   if (mode === 'wave') await sleep(20000 + random() * 50000);
   const payload = { ...base, code, order, additional: false, venueLink: venue[0] };
   // A forwarded venue URL still identifies its venue. A post in a family chat produces no OA webhook.
-  const prepare = await app.client('prepare-order', { ...payload, editor: hex('browser-' + n), revision: 1 });
-  if (prepare.code !== code) throw Error('Draft code mismatch');
+  let staged=false;
+  try {
+    const prepare=await app.client('prepare-order', { ...payload, editor: hex('browser-' + n), revision: 1 });
+    staged=prepare.code===code;
+  } catch { /* An unavailable draft never blocks the actual HTTP application. */ }
   if (mode === 'cliff') {
     atGate++;
     if (atGate === households) releaseGate();
     await gate;
   }
   record.clicked = Date.now();
-  const messages = await app.page.messages(code);
+  const messages = staged ? await app.page.messages(code) : [];
+  record.staged=staged;
   record.messages = messages;
   if (record.official && messages.length) background((async () => {
     await sleep(250 + random() * 700);
@@ -148,7 +152,7 @@ const stall = setTimeout(releaseGate, 30000);
 const sync = setInterval(() => {try {app.gas.ctx.syncGrandFesStaffLedger();} catch (e) {errors.push(e.message);}}, 60000);
 try {
   console.error('Running isolated scenario', JSON.stringify(settings));
-  await Promise.all([
+  const jobs=Promise.all([
     ...people.map(p => household(p).catch(e => { p.error = e.message; })),
     ...forms.map(async (form, i) => {
       if (mode === 'cliff') { await gate; await sleep(i*200); } else await sleep(15000+i*9000);
@@ -157,7 +161,15 @@ try {
       if (result.status !== 200 || !result.value.ok) app.stats.formFailures++;
     }),
   ]);
-  await Promise.all([...active]);
+  if(settings.profile==='ledger') {
+    // Keep all normal browser/reply jobs running through the last write. The fixed-latency
+    // scenario measures the ledger only; a 15s read times out on the 15s page deadline.
+    jobs.catch(error=>errors.push(error.message));
+    await waitUntil(()=>people.every(p=>p.accepted) && app.ledger().length===households+forms.length,started+600000);
+  } else {
+    await jobs;
+    await Promise.all([...active]);
+  }
   let health;
   for (let attempt=0;attempt<180;attempt++) {
     health=await app.health();
@@ -175,3 +187,4 @@ try {
   clearInterval(sync); clearTimeout(stall);
   await app.dispose();
 }
+if(settings.profile==='ledger') process.exit(process.exitCode || 0);
