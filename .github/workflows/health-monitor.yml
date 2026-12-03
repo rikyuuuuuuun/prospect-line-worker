@@ -4,10 +4,23 @@ name: Production health monitor
 on:
   schedule:
     - cron: '17 * * * *'
+    - cron: '*/10 3-8 20 12 *'
   workflow_dispatch:
 permissions: {}
 jobs:
+  grand-fes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      BASE_URL: https://prospect-line-webhook.line-harness-trampoline.workers.dev
+    steps:
+      - name: Grand Fes intake and receipts
+        run: |
+          body=$(curl -sS --retry 2 --max-time 15 "$BASE_URL/health/grand-fes")
+          echo "$body" | jq -c '{ok,live,rehearsal}' >> "$GITHUB_STEP_SUMMARY"
+          echo "$body" | jq -e '.ok == true' > /dev/null
   probe:
+    if: github.event.schedule != '*/10 3-8 20 12 *'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
