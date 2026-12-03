@@ -41,6 +41,7 @@ export function saveReplyDraft(storage,user,test,input) {
       if(d && (d.event || d.user!==user || d.editor!==editor || JSON.stringify(d.input)!==JSON.stringify(order))) throw Error('fes_input');
       await tx.put('draft:'+order.code,{user,test,editor,code:order.code,input:order,since:d?.since??now,until});
     }
+    await tx.put('reply-owner',true);
     await tx.put(key,{code:discard?null:order.code,revision,until});
     await wake(tx,until);
     return discard?{ok:true,available:false}:{ok:true,code:order.code,until};
@@ -84,19 +85,20 @@ export function recordReplySignal(storage,user,event) {
 async function finishOne(storage,key,d,intake,gas,send,legacy) {
   const {event,user,test}=d,store=intake(test);
   const clear=()=>storage.delete(key);
-  if(Date.now()>=d.until) {await clear();return;}
-  if(!event) return;
   if(d.mark) {
     await store.queueSentMarks([{marks:[d.mark]}]);
     await clear();
     return;
   }
+  const failed=async()=>{await store.noteReplyFailure(d.code);await clear();};
+  if(Date.now()>=d.until) {if(event) await failed();else await clear();return;}
+  if(!event) return;
   if(d.input && !d.httpOnly) {
     const outcome=await store.submitPublic(user,d.input,test,d.receivedAt,legacy);
     if(outcome.state==='rejected'||outcome.legacy||outcome.code!==d.code) {await clear();return;}
     delete d.input;await storage.put(key,d);
   }
-  if(Date.now()-event.at>=replyWindow) {await clear();return;}
+  if(Date.now()-event.at>=replyWindow) {await failed();return;}
   const state=await store.state(user,d.code,test);
   if(state.state==='rejected'||state.state==='review') {await clear();return;}
   if(state.state!=='confirmed'||state.code!==d.code||!state.id) return;
@@ -111,11 +113,11 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   const response=await send({...event,user},rows);
   if(!response.ok) {
     if(response.status===429||response.status>=500) throw Error('fes_reply_transient');
-    await clear();return;
+    await failed();return;
   }
-  d.mark={id:state.id,route:rows[0].ledgerRoute,retryKey:rows[0].ledgerKey,transport:'reply-only'};
-  delete d.input;delete event.replyToken;await storage.put(key,d);
-  await store.queueSentMarks([{marks:[d.mark]}]);await clear();
+  const mark={id:state.id,route:rows[0].ledgerRoute,retryKey:rows[0].ledgerKey,transport:'reply-only'};
+  await storage.put(key,{test,mark});
+  await store.queueSentMarks([{marks:[mark]}]);await clear();
 }
 // Per-owner alarm. Each claimed review retries independently and survives LIFF being closed.
 export async function finishReplyOrder(storage,intake,gas,send,legacy=false) {
@@ -129,7 +131,7 @@ export async function finishReplyOrder(storage,intake,gas,send,legacy=false) {
     let next=Infinity;
     for(const [key,v] of await tx.list()) {
       if(v.until<=now) await tx.delete(key);
-      else next=Math.min(next,v.until??Infinity,v.event?now+1200:Infinity);
+      else next=Math.min(next,v.until??Infinity,v.event||v.mark?now+1200:Infinity);
     }
     if(Number.isFinite(next)) await tx.setAlarm(next);else await tx.deleteAlarm();
   });

@@ -351,7 +351,7 @@ export class GrandFesIntake extends DurableObject {
   }
   async alarm() {
     const objectName=this.ctx.id?.name;
-    if(objectName?.startsWith(draftNamespace) || (!objectName && await this.ctx.storage.get('reply-order'))) {
+    if(objectName?.startsWith(draftNamespace) || (!objectName && (await this.ctx.storage.get('reply-owner') || await this.ctx.storage.get('reply-order')))) {
       return finishReplyOrder(this.ctx.storage,test=>intakeFor(this.ctx,test),
         (route,body)=>fesGas(this.env,route,JSON.stringify(body)),
         (body,rows)=>replyToGrandFesSubmission_(this.env,body,rows),this.env.GRAND_FES_INTAKE==='legacy');
@@ -481,15 +481,21 @@ export class GrandFesIntake extends DurableObject {
     if(kind==='retry20') await this.ctx.storage.put('retry20:'+id,true);
     else await this.ctx.storage.delete('retry20:'+id);
   }
+  async noteReplyFailure(code) {
+    if(/^[a-f0-9]{32}$/.test(code)) await this.ctx.storage.put('auto-failed:'+code,true);
+  }
   async health() {
     const storage=this.ctx.storage;
-    const [meta,pending,review]=await Promise.all([storage.get('meta'),
-      ...['pending:','review:'].map(prefix=>storage.list({prefix}))]);
+    const [meta,seeded,pending,review,marks,ready,failed]=await Promise.all([storage.get('meta'),storage.get('seeded'),
+      ...['pending:','review:','mark:','sent-keyword:','auto-failed:'].map(prefix=>storage.list({prefix}))]);
+    const waiting=new Set([...marks.values()].map(mark=>mark.id));
+    for(const group of ready.values()) for(const mark of group.marks) waiting.add(mark.id);
     const code=pending.values().next().value;
     const oldest=code?await storage.get('order:'+code):null;
     const oldestSeconds=oldest?Math.max(0,Math.floor((Date.now()-oldest.at)/1000)):0;
     const lastNumber=meta?.lastNumber||0;
     return {ok:oldestSeconds<=300&&!review.size&&lastNumber<900,
+      initialized:Boolean(seeded),autoReplyFailures:failed.size,markBacklog:waiting.size,
       pending:pending.size,oldestSeconds,review:review.size,delivery:0,retry20:0,monthly:0,lastNumber};
   }
 }
