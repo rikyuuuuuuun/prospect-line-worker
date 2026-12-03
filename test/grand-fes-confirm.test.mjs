@@ -197,9 +197,55 @@ test('会場からの確定を自動照会し、処理中は転送と断定せ�
     await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
     f.get('entry').onsubmit({preventDefault(){}});f.draft.resolve({ok:true,confirmationCode:code});f.delivered.resolve();
     await submitReviewed(f);f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
+    if(confirmed) await f.get('checkReceipt').onclick();
     assert.equal(f.calls.at(-1)[0],confirmed?'receipt':'state');assert.equal(f.calls.at(-1)[1].code,f.calls.find(c=>c[0]==='order')[1].code);
     assert.equal(f.get('saved').hidden,!confirmed);assert.equal(f.get('submitted').hidden,confirmed);
     assert.equal(f.get('entry').hidden,true);assert.equal(f.messages.length,0);
+  }
+});
+
+function receiptClock(f) {
+  f.run(`window.ms=0;window.tasks=new Map();window.timerId=0;
+    const epoch=Date.now();Date=class extends Date{static now(){return epoch+ms;}};
+    setTimeout=(fn,delay)=>{const id=++timerId;tasks.set(id,{fn,at:ms+delay});return id;};
+    clearTimeout=id=>tasks.delete(id);
+    Math.random=()=>0.5;
+    window.nextTask=()=>{const [id,task]=[...tasks].sort((a,b)=>a[1].at-b[1].at)[0];
+      tasks.delete(id);ms=task.at;task.fn();};`);
+  return {async next(){f.run('nextTask()');await new Promise(resolve=>setImmediate(resolve));},
+    delay:()=>f.run('Math.min(...[...tasks.values()].map(t=>t.at))-ms'),
+    count:()=>f.run('tasks.size')};
+}
+test('受付番号の自動照会は最初の4回と以降30秒。10分で止まり、手動ボタンで再開できる',async()=>{
+  const f=fixture();await f.run('load()');const clock=receiptClock(f);
+  f.run('showSubmitted({code:"'+code+'",at:Date.now()})');
+  for(const delay of [2000,4000,8000,15000,30000,30000]){
+    assert.equal(clock.count(),1);assert.equal(clock.delay(),delay);await clock.next();
+  }
+  while(clock.count()){assert.ok(f.run('ms')<600000);await clock.next();}
+  assert.equal(f.run('ms'),600000);f.run('ms++');const count=f.calls.length;
+  f.dom.dispatchEvent(new f.dom.Event('pageshow'));await new Promise(resolve=>setImmediate(resolve));
+  await f.get('checkReceipt').onclick();assert.equal(f.calls.length,count+1);
+  assert.equal(clock.count(),0);
+});
+test('非表示中は照会を休み、復帰時はすぐ重複なく状態確認。確定番号を先に出し、明細は0〜30秒分散',async()=>{
+  for(const manual of [false,true]){
+    const receipt={id:'TEST-GF27-001'};
+    const f=fixture({receiptResult:{ok:true,receipt,history:[receipt]},
+      onState:(body,_,reply)=>reply(body.code?{ok:true,state:'confirmed',code:body.code,id:receipt.id}:{ok:true,state:'missing'})});
+    await f.run('load()');const clock=receiptClock(f);
+    f.run('showSubmitted({code:"'+code+'",at:Date.now()})');
+    const hidden=value=>{Object.defineProperty(f.dom.document,'hidden',{configurable:true,value});
+      f.dom.document.dispatchEvent(new f.dom.Event('visibilitychange'));};
+    hidden(true);assert.equal(clock.count(),0);
+    f.dom.dispatchEvent(new f.dom.Event('pageshow'));assert.equal(f.calls.length,1);
+    hidden(false);f.dom.dispatchEvent(new f.dom.Event('pageshow'));await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(f.calls.filter(([a])=>a==='state').length,2);assert.equal(clock.count(),1);
+    assert.equal(clock.delay(),15000);assert.match(f.get('checkResult').textContent,/TEST-GF27-001/);
+    assert.equal(f.calls.some(([a])=>a==='receipt'),false);
+    if(manual) await f.get('checkReceipt').onclick();else await clock.next();
+    assert.equal(f.run('ms'),manual?0:15000);assert.equal(f.calls.filter(([a])=>a==='receipt').length,1);
+    assert.equal(clock.count(),0);assert.equal(f.get('saved').hidden,false);
   }
 });
 

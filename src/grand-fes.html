@@ -219,6 +219,7 @@ const scope=rehearsal?'test':'live';
 const tabDraft='gf27-unverified:'+scope+':'+(venueLink||'common');
 const ttl=24*60*60*1000;
 const grace=[2000,4000,8000,15000];
+const receiptInterval=30000,receiptWindow=10*60000;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 let clockOffset=boot.now-performance.now();
 let settings={grades:['年少','年中','年長',...['小学','中学','高校'].flatMap((s,i)=>
@@ -604,7 +605,7 @@ function updateParking(initial=false) {
   })().finally(()=>{parkingRead=undefined;});
   return parkingRead;
 }
-let receiptView=0,nextReceiptCheck;
+let receiptView=0,receiptPoll;
 
 function personalChat() {
   try{return client?.isInClient() && client.getContext()?.type==='utou';}catch(_){return false;}
@@ -651,6 +652,7 @@ function receiptActions(detail,r) {
 }
 function showAccepted(data,preserveDraft=false) {
   receiptView++;
+  receiptPoll=undefined;
   clearTimeout(receiptTimer);
   additional = false;
   pending = undefined;
@@ -658,6 +660,8 @@ function showAccepted(data,preserveDraft=false) {
   sentConfirmation = undefined;
   rememberSent(null);
   settings = {...settings,...data};
+  ready=settings.window?.state==='open' && windowState()==='open';
+  el('entry').querySelector('[type=submit]').disabled=!ready;
   const records = data.history || [];
   const selected = records.find(r=>r.id===data.receipt?.id) || data.receipt;
   const history = selected ? [selected,...records.filter(r=>r.id!==selected.id)] : records;
@@ -780,6 +784,14 @@ async function load() {
     const prior=intent && (!intent.hash || intent.legacy);
     if(['pending','review'].includes(state.state) && !intent?.venueOnly) {
       showSubmitted({...intent,code:state.code||intent?.code,at:state.at||intent?.at||Date.now(),legacy:state.legacy||prior});return;
+    }
+    if(intent && !intent.venueOnly && state.state==='confirmed' && state.id && (!state.code || state.code===intent.code)) {
+      showSubmitted({...intent,acceptedId:state.id,legacy:state.legacy||intent.legacy});
+      receiptPoll.state=state;
+      el('checkResult').textContent='受付番号 '+state.id;
+      if(Date.now()<receiptPoll.until) scheduleReceipt(receiptPoll,true);
+      else await checkSubmittedReceipt(true);
+      return;
     }
     if(state.state==='confirmed' || state.hasHistory || (prior && intent.venueOnly)) {
       // Existing households stagger the detailed read; first-time applicants never hit the ledger here.
@@ -984,28 +996,28 @@ async function confirmedDetails(sent,state) {
 }
 function showSubmitted(sent) {
   clearTimeout(receiptTimer);
+  receiptPoll={sent,step:0,until:(sent.submittedAt||sent.at)+receiptWindow,state:null,inFlight:null,manual:false};
   sentConfirmation=sent;
   forgetInput();
   pending=legacyDraft=additionalDraft=undefined;
   el('children').replaceChildren();el('reviewChildren').replaceChildren();el('reviewPhone').textContent='';
   el('review').hidden=el('entry').hidden=el('reload').hidden=el('saved').hidden=true;
   el('submitted').hidden=false;el('sendAgain').hidden=true;el('checkResult').textContent='';
+  el('checkReceipt').disabled=false;
   el('submittedInfo').textContent=sent.replyRequested
     ? '会場の公式LINEから申し込んだ方は、この画面を閉じても大丈夫です。受付が確定すると、控えがトークに届きます。'
     : '申込控えを準備しています。同じ申込リンクからも受付状況を確認できます。';
   status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
-  scheduleReceipt(sent,0);
+  scheduleReceipt(receiptPoll);
 }
-function receiptCheckLimit() {
-  // Give a foreground LINE submission time to receive its receipt even during the opening rush.
-  return grace.length;
-}
-function scheduleReceipt(sent,index) {
-  nextReceiptCheck=index;
-  if(index>=receiptCheckLimit()) return;
+function scheduleReceipt(poll,details=false) {
+  clearTimeout(receiptTimer);
+  const remaining=poll.until-Date.now();
+  if(receiptPoll!==poll || document.hidden || remaining<=0) return;
+  const delay=details ? Math.random()*receiptInterval : grace[poll.step++]??receiptInterval;
   receiptTimer=setTimeout(()=>{
-    if(sentConfirmation===sent && !document.hidden) void checkSubmittedReceipt(index+1);
-  },grace[Math.min(index,grace.length-1)]);
+    if(receiptPoll===poll && !document.hidden && Date.now()<=poll.until) void checkSubmittedReceipt();
+  },Math.min(delay,remaining));
 }
 async function confirmOrder() {
   if(submitting || !pending || sentConfirmation || !ready) return;
@@ -1029,6 +1041,7 @@ async function confirmOrder() {
       const code=unchanged?legacyDraft.code:hex(crypto.getRandomValues(new Uint8Array(16)));
       intent={code,at:Date.now(),hash,scoped:true};
     }
+    intent.submittedAt??=Date.now();
     edited=true;saveInput();rememberSent(intent);
     // Both requests start from the final tap. The signed LINE event can submit the
     // prepared order on its own if the in-app browser closes before the HTTP POST.
@@ -1044,28 +1057,48 @@ async function confirmOrder() {
   finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
 el('toChat').onclick=el('backToChat').onclick=()=>client.closeWindow();
-async function checkSubmittedReceipt(next=nextReceiptCheck) {
-  const sent=sentConfirmation;
-  if(!sent || el('checkReceipt').disabled) return;
+function checkSubmittedReceipt(manual=false) {
+  const poll=receiptPoll;
+  if(!poll || document.hidden || (!manual && Date.now()>poll.until)) return;
+  if(manual) poll.manual=true;
+  if(poll.inFlight) return poll.inFlight;
   clearTimeout(receiptTimer);
-  el('checkReceipt').disabled=true;el('checkResult').textContent='受付状況を確認しています…';el('sendAgain').hidden=true;
-  try {
-    const state=await api('state',{code:sent.code});
-    if(state.state==='rejected') throw Error(state.reason);
-    if(state.state!=='confirmed' && !(sent.legacy||state.legacy)) throw Error('fes_no_receipt');
-    const data=await confirmedDetails(sent,state);
-    if(sentConfirmation===sent) showAccepted(data);
-  }catch(error){
-    if(sentConfirmation!==sent) return;
-    if(error.message==='fes_child_registered'){rememberSent(null);sentConfirmation=null;await load();return;}
-    if(error.message==='fes_no_receipt') {
-      el('checkResult').textContent=next<receiptCheckLimit() ? '受付番号はまだ発行されていません。少しお待ちください。' :
-        '控えを準備しています。少し時間をおいて「受付状況を確認する」を押してください。';
-    } else el('checkResult').textContent=friendly(error);
-    if(Number.isInteger(next)) scheduleReceipt(sent,next);
-  }finally{el('checkReceipt').disabled=false;}
+  poll.inFlight=readSubmittedReceipt(poll).finally(()=>{
+    poll.inFlight=null;poll.manual=false;
+    if(receiptPoll===poll) el('checkReceipt').disabled=false;
+  });
+  return poll.inFlight;
 }
-el('checkReceipt').onclick=()=>checkSubmittedReceipt();
+async function readSubmittedReceipt(poll) {
+  const sent=poll.sent;
+  el('checkReceipt').disabled=true;el('sendAgain').hidden=true;
+  if(!poll.state?.id) el('checkResult').textContent='受付状況を確認しています…';
+  try {
+    if(!poll.state) {
+      const state=await api('state',{code:sent.code});
+      if(receiptPoll!==poll) return;
+      if(state.state==='rejected') throw Error(state.reason);
+      if(state.code && state.code!==sent.code) throw Error('fes_no_receipt');
+      if(state.state!=='confirmed' && !(sent.legacy||state.legacy)) throw Error('fes_no_receipt');
+      poll.state=state;
+      if(state.id) el('checkResult').textContent='受付番号 '+state.id;
+      if(!poll.manual){scheduleReceipt(poll,true);return;}
+    }
+    if(document.hidden) return;
+    const data=await confirmedDetails(sent,poll.state);
+    if(receiptPoll===poll) {el('checkReceipt').disabled=false;showAccepted(data);}
+  }catch(error){
+    if(receiptPoll!==poll) return;
+    if(error.message==='fes_child_registered'){rememberSent(null);sentConfirmation=null;receiptPoll=undefined;el('checkReceipt').disabled=false;await load();return;}
+    if(!poll.state?.id) {
+      el('checkResult').textContent=error.message==='fes_no_receipt' ? (Date.now()<poll.until ?
+        '受付番号はまだ発行されていません。少しお待ちください。' :
+        '控えを準備しています。少し時間をおいて「受付状況を確認する」を押してください。') : friendly(error);
+    }
+    poll.state=null;scheduleReceipt(poll);
+  }
+}
+el('checkReceipt').onclick=()=>checkSubmittedReceipt(true);
 el('parkingUpdate').onclick=()=>updateParking();
 el('reload').onclick=()=>{
   if(client && !client.isLoggedIn() && windowState()!=='before') return login(true);
@@ -1074,10 +1107,14 @@ el('reload').onclick=()=>{
 window.addEventListener('pagehide',saveInput);
 window.addEventListener('DOMContentLoaded',load);
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){saveInput();return;}
+  if(document.hidden){clearTimeout(receiptTimer);saveInput();return;}
   void correctTime();
   if(!el('waiting').hidden) paintWindow();
+  if(receiptPoll?.state) scheduleReceipt(receiptPoll,true);else void checkSubmittedReceipt();
 });
-window.addEventListener('pageshow',event=>{if(event.persisted){void correctTime();paintWindow();}});
+window.addEventListener('pageshow',event=>{
+  if(event.persisted){void correctTime();paintWindow();}
+  if(receiptPoll?.state) scheduleReceipt(receiptPoll,true);else void checkSubmittedReceipt();
+});
 
 </script></body></html>
