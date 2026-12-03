@@ -1,4 +1,5 @@
-import {fesOpen,validateFesOrder} from './grand-fes-order.js';
+import {FES_CLOSES,fesOpen,validateFesOrder} from './grand-fes-order.js';
+import {venueLinks} from './grand-fes-venues.js';
 
 export const draftNamespace='grand-fes-2027:submit-reply:';
 const lifetime=15*60000, replyWindow=50000;
@@ -18,7 +19,8 @@ export async function prepareReplyOrder(ctx,user,test,body) {
   if(body.discard===true) return target.prepareReplyDraft(user,test,{editor,revision,discard:true});
   if(!codePattern.test(body.code)||typeof body.additional!=='boolean'||
      (body.venueLink!=null&&!/^[a-f0-9]{16}$/.test(body.venueLink))) throw Error('fes_input');
-  return target.prepareReplyDraft(user,test,{editor,revision,code:body.code,venueLink:body.venueLink??null,
+  if(!Object.hasOwn(venueLinks,body.venueLink)) return {ok:true,available:false};
+  return target.prepareReplyDraft(user,test,{editor,revision,code:body.code,venueLink:body.venueLink,
     additional:body.additional,order:validateFesOrder(body.order)});
 }
 async function wake(tx,at) {
@@ -27,19 +29,28 @@ async function wake(tx,at) {
 }
 export function saveReplyDraft(storage,user,test,input) {
   return storage.transaction(async tx=>{
-    const now=Date.now(),until=now+lifetime;
+    const now=Date.now();
+    let until=now+lifetime;
     const {editor,revision,discard,...order}=input;
     const key='editor:'+editor,previous=await tx.get(key);
     if(previous && revision<previous.revision) return {ok:true,available:false};
     if(previous?.revision===revision && previous.code!==(discard?null:order.code)) throw Error('fes_input');
     if(previous?.code && previous.code!==order.code) {
       const old=await tx.get('draft:'+previous.code);
-      if(old && !old.event) await tx.delete('draft:'+previous.code);
+      if(old?.input && !old.event) {
+        await tx.delete('draft:'+previous.code);
+        await tx.put('retired:'+previous.code,{since:old.since,ended:now,until,route:venueLinks[old.input.venueLink]});
+      }
     }
     if(!discard) {
       const d=await tx.get('draft:'+order.code);
+      // Remember only code/expiry after erasure, so reloading an old review cannot restart its 15-minute window.
+      const issued=await tx.get('issued:'+order.code);
+      if(issued && (!d || issued.validUntil<=now)) return {ok:true,available:false};
+      until=d?.until??until;
       if(d && (d.event || d.user!==user || d.editor!==editor || JSON.stringify(d.input)!==JSON.stringify(order))) throw Error('fes_input');
-      await tx.put('draft:'+order.code,{user,test,editor,code:order.code,input:order,since:d?.since??now,until});
+      if(!issued) await tx.put('issued:'+order.code,{validUntil:until,until:FES_CLOSES+lifetime});
+      await tx.put('draft:'+order.code,{...d,user,test,editor,code:order.code,input:order,since:d?.since??now,until});
     }
     await tx.put('reply-owner',true);
     await tx.put(key,{code:discard?null:order.code,revision,until});
@@ -61,16 +72,27 @@ export async function acceptReplySignal(ctx,route,event) {
 export function recordReplySignal(storage,user,event) {
   return storage.transaction(async tx=>{
     const seen='event:'+event.eventId,now=Date.now();
-    if(await tx.get(seen)) return 'handled';
+    const prior=await tx.get(seen);
+    if(prior) return prior.fallback?'keyword':'handled';
+    const retired=await tx.list({prefix:'retired:'});
+    if([...retired.values()].some(d=>d.route===event.route && d.since<event.at && event.at<=d.ended)) {
+      await tx.put(seen,{until:now+lifetime});await wake(tx,now+lifetime);return 'handled';
+    }
     const eligible=[...(await tx.list({prefix:'draft:'})).values()].filter(d=>
-      d.user===user && d.since<event.at && !d.event && d.until>now).sort((a,b)=>b.since-a.since);
-    if(!eligible.length) return 'keyword';
+      d.user===user && d.since<event.at && !d.event && d.until>now && venueLinks[d.input?.venueLink]===event.route).sort((a,b)=>b.since-a.since);
+    if(!eligible.length) {
+      await tx.put(seen,{fallback:true,until:now+lifetime});await tx.put('reply-owner',true);
+      await wake(tx,now+lifetime);return 'keyword';
+    }
     const d=eligible[0];
     // An event older than a subsequent review cannot confirm that subsequent review.
     // With simultaneous tabs we can only deliver a registration saved by its own HTTP request.
     if(eligible.length>1) {
-      d.httpOnly=true;
-      for(const other of eligible.slice(1)) await tx.put('draft:'+other.code,{...other,httpOnly:true});
+      for(const item of eligible) {
+        item.httpOnly=true;
+        item.peers=[...new Set([...(item.peers||[]),...eligible.filter(other=>other.code!==item.code).map(other=>other.code)])];
+        if(item!==d) await tx.put('draft:'+item.code,item);
+      }
     }
     if(eligible.length>1 && d.since===eligible[1].since) {
       await tx.put('draft:'+d.code,d);
@@ -100,6 +122,13 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   }
   if(Date.now()-event.at>=replyWindow) {await failed();return;}
   const state=await store.state(user,d.code,test);
+  if(d.httpOnly) {
+    const acceptedBefore=s=>['pending','confirmed'].includes(s.state) && Number.isSafeInteger(s.at) && s.at<=event.at;
+    if(!acceptedBefore(state)) {await clear();return;}
+    // The same unnumbered signal could have come from either already submitted device.
+    // An explicit venue keyword can return their complete history without attributing it to the wrong click.
+    for(const code of d.peers||[]) if(acceptedBefore(await store.state(user,code,test))) {await clear();return;}
+  }
   if(state.state==='rejected'||state.state==='review') {await clear();return;}
   if(state.state!=='confirmed'||state.code!==d.code||!state.id) return;
   const data=await store.cachedReceipts(user,event.route,state.id,test) ??

@@ -11,6 +11,10 @@ register('./fixtures/cloudflare-loader.mjs',import.meta.url);
 const {GrandFesIntake}=await import('../src/grand-fes-intake.js');
 if(!process.argv[2]) throw Error('Pass the matching prospect-gas checkout directory.');
 const gasRoot=resolve(process.argv[2]);
+const {venueLinks}=await import('../src/grand-fes-venues.js');
+const gasLinks=readFileSync(resolve(gasRoot,'apps/line-intake-gateway/src/GrandFesVenueLinks.gs'),'utf8');
+const distributed=Object.fromEntries([...gasLinks.matchAll(/'([a-f0-9]{16})'\s*:\s*'([^']+)'/g)].map(m=>[m[1],m[2]]));
+assert.deepEqual(venueLinks,distributed,'venue distribution codes drifted from GAS');
 const {fixture,user,order,backupResponse}=await import(pathToFileURL(resolve(gasRoot,'scripts/fixtures/grand-fes-runtime.mjs')));
 assert.deepEqual(readFileSync(new URL('../fixtures/grand-fes-order-contract.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n'),
   readFileSync(resolve(gasRoot,'fixtures/grand-fes-order-contract.mjs'),'utf8').replaceAll('\r\n','\n'));
