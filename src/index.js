@@ -20,8 +20,6 @@
  */
 
 export { ReservationOutbox } from './reservation-outbox.js';
-import {intakeFor,fesGas} from './grand-fes-intake.js';
-import {fesOpen,validateFesOrder} from './grand-fes-order.js';
 
 const ROUTES = Object.freeze({
   'a/saitama-shibakawa': route_('LINE_SECRET_A_SAITAMA_SHIBAKAWA', 'A', '01_さいたま芝川', 'さいたま市立芝川小学校体育館'),
