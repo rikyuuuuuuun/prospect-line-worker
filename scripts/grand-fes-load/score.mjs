@@ -29,10 +29,7 @@ export function report({ settings, people, forms, app, health, started, errors }
   let wrongOwnerVenue=0;
   for(const event of app.events.values()) {
     if (!event.replyAt) continue;
-    const parents=byUid.get(event.uid);
-    const ids=[...event.text.matchAll(/受付番号　(GF27-\d{3})/g)].map(m=>m[1]);
-    if (!parents?.venue || event.route!==parents.venue[1] || ids.length!==1 || byId.get(ids[0])?.[2]!==event.uid ||
-        !parents.order.children.every(c=>event.text.includes(c.name))) wrongOwnerVenue++;
+    if(!matchesReceipt(event,byUid.get(event.uid),byOwner.get(event.uid),settings.receiptFormat)) wrongOwnerVenue++;
   }
   const auto=people.filter(p=>p.official), keywords=people.filter(p=>!p.official || !p.event?.replyAt);
   const reopened=people.filter(p=>p.reopened);
@@ -109,6 +106,43 @@ export function report({ settings, people, forms, app, health, started, errors }
     acceptedAt:app.entries.get(row[2])?.acceptedAt,writtenAt:app.written.get(row[2]),parking:row[3],
   }));
   return {passed:!failed.length,failed,settings,measuredThrough:settings.profile==='ledger'?'ledger-complete':'clients-complete',versions:app.versions,stats,checks,health,timeline};
+}
+
+export function matchesReceipt(event,parent,row,format='current') {
+  if(!parent?.venue || event.route!==parent.venue[1] || !row || row[2]!==event.uid) return false;
+  const body=event.text,order=parent.order,children=order.children;
+  if(format==='v61') {
+    const ids=[...body.matchAll(/^受付番号　(GF27-\d{3})$/gm)].map(m=>m[1]);
+    return ids.length===1 && ids[0]===row[0] && children.every(c=>body.includes(c.name));
+  }
+  const header='【GRAND FES 2027　申込控え】';
+  const names=[...body.matchAll(/^✅参加者：(.+?)（/gm)].map(m=>m[1]);
+  if(body.split('\n')[0]!==header || body.split(header).length!==2 || /受付番号|GF27-/.test(body) ||
+     JSON.stringify(body.match(/https?:\/\/\S+/g))!==JSON.stringify(['https://maps.app.goo.gl/zSxYUN3sCygUw4mz6']) ||
+     JSON.stringify(names)!==JSON.stringify(children.map(c=>c.name))) return false;
+  const included=children.filter(c=>c.ticket!=='none').length,extra=order.extra.arena+order.extra.festival;
+  const designs={arena:'A アリーナ',festival:'B フェスティバル'};
+  const tickets=children.map(c=>{
+    const grade=c.grade==='その他' && c.gradeDetail ? c.gradeDetail : c.grade;
+    const gender=c.gender==='その他'?'性別：その他':c.gender;
+    return ['✅参加者：'+c.name+'（'+c.kana+'）さん','学年：'+grade+'・'+gender,
+      ...(c.school||order.school ? ['練習校：'+(c.school||order.school)] : []),
+      'エントリー：'+(c.ticket==='none'?'タオルなし参加券':'タオル付き参加券（'+designs[c.ticket]+'ver）')].join('\n');
+  });
+  const price=4000*children.length+1000*included+2000*extra;
+  const towels=included+extra;
+  const parking={確保:'1台分を確保しました😊',キャンセル待ち:'キャンセル待ちです',希望なし:'お申し込みなし',同一家庭の追加枠なし:'同じご家庭でお申し込み済みです'};
+  const lines=body.split('\n');
+  const includedDesigns=Object.fromEntries(Object.keys(designs).map(k=>[k,children.filter(c=>c.ticket===k).length]));
+  const towelDesigns=(label,counts)=>{
+    const total=counts.arena+counts.festival,nonzero=Object.keys(designs).filter(k=>counts[k]>0);
+    return label+'が'+total+'枚'+(total?'（'+nonzero.map(k=>designs[k]+(nonzero.length===1?'':' '+counts[k]+'枚')).join('／')+'）':'');
+  };
+  return tickets.every(block=>body.includes(block)) && Number(row[10])===price && lines.includes('金額：￥'+price.toLocaleString('ja-JP')) &&
+    row.slice(6,10).reduce((sum,n)=>sum+Number(n),0)===towels &&
+    lines.includes('お受け取りいただくタオル：'+(towels?'合計'+towels+'枚':'なし')) &&
+    (!towels || lines.includes('内訳⇒'+towelDesigns('参加券に付く分',includedDesigns)+'、'+towelDesigns('追加購入分',order.extra))) &&
+    Object.hasOwn(parking,row[3]) && lines.includes('駐車場：'+parking[row[3]]);
 }
 
 export function scoreParking(rows,entries) {

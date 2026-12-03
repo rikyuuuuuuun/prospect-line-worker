@@ -18,7 +18,8 @@ if (!Number.isInteger(settings.households) || settings.households < 2 || setting
     !['release','compat','baseline','ledger'].includes(settings.profile) || !Number.isSafeInteger(settings.seed) ||
     ![settings.reopen,settings.officialPercent].every(n=>Number.isInteger(n)&&n>=0&&n<=100) ||
     !Number.isInteger(settings.maxCalls) || settings.maxCalls<1 || settings.maxCalls>30 ||
-    !['current','v61'].includes(settings.receiptFormat)) throw Error('Invalid scenario');
+    !['current','v61'].includes(settings.receiptFormat) ||
+    settings.receiptFormat==='v61' && !['compat','baseline'].includes(settings.profile)) throw Error('Invalid scenario');
 const { households, mode } = settings;
 const app = await fixture(settings);
 const active = new Set(), errors = [];

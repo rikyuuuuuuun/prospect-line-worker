@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { localDevice, pageContract } from '../scripts/grand-fes-load/browser.mjs';
-import { report, scoreParking } from '../scripts/grand-fes-load/score.mjs';
+import { matchesReceipt, report, scoreParking } from '../scripts/grand-fes-load/score.mjs';
 
 test('load clients use the actual page message exactly once, for live and staff', async () => {
   const html=await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8');
@@ -65,4 +65,23 @@ test('the load driver reopens the actual page, discards the first editor, then s
   await current.submit();
   assert.deepEqual(messages,['グランドフェスに申し込みました']);
   assert.deepEqual(orders,[first,second]);
+});
+
+test('number-free receipt checks the exact participant, price, parking, towel and venue',()=>{
+  const parent={venue:['link','a/venue'],order:{children:[{name:'架空',kana:'カクウ',grade:'年少',gender:'女',ticket:'arena'}],extra:{arena:0,festival:1}}};
+  const row=['GF27-001',0,'U1','確保','','',1,0,0,1,7000];
+  const event={uid:'U1',route:'a/venue',text:['【GRAND FES 2027　申込控え】','https://maps.app.goo.gl/zSxYUN3sCygUw4mz6',
+    '✅参加者：架空（カクウ）さん','学年：年少・女','エントリー：タオル付き参加券（A アリーナver）',
+    'お受け取りいただくタオル：合計2枚','内訳⇒参加券に付く分が1枚（A アリーナ）、追加購入分が1枚（B フェスティバル）',
+    '金額：￥7,000','駐車場：1台分を確保しました😊'].join('\n')};
+  assert.equal(matchesReceipt(event,parent,row),true);
+  for(const word of ['架空','カクウ','年少','A アリーナver','7,000','合計2枚','B フェスティバル','確保しました']) {
+    assert.equal(matchesReceipt({...event,text:event.text.replace(word,'違う')},parent,row),false,word);
+  }
+  assert.equal(matchesReceipt({...event,route:'b/venue'},parent,row),false);
+  assert.equal(matchesReceipt({...event,text:event.text+'\n受付番号　GF27-001'},parent,row),false);
+  assert.equal(matchesReceipt(event,parent,[...row.slice(0,10),6500]),false);
+  const old={...event,text:'【GRAND FES 2027　申込控え】\n受付番号　GF27-001\n架空'};
+  assert.equal(matchesReceipt(old,parent,row,'v61'),true);
+  assert.equal(matchesReceipt(old,parent,row),false);
 });
