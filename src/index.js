@@ -817,41 +817,66 @@ export async function fetchRehearsalParking_(env) {
   return {checkedAt:result.checkedAt,parkingAvailability:{state,remaining,capacity}};
 }
 
+async function validFesInvite_(env,invite) {
+  if(typeof invite!=='string' || !/^[a-f0-9]{48}$/.test(invite)) return false;
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
+  const digest=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+  return constantTimeEqual_(digest,env.GRAND_FES_REHEARSAL_INVITE_HASH||'');
+}
+
+const fesSessionBytes=payload=>new TextEncoder().encode('prospect-grand-fes-session-v1\n'+payload);
+async function issueFesSession_(env,idToken,test) {
+  const identity=await verifyLineIdToken_(idToken,env,{attempts:1,timeoutMs:6000});
+  const expiresAt=Date.now()+6*3600000;
+  const payload=JSON.stringify({aud:String(env.LINE_LOGIN_CHANNEL_ID),sub:identity.sub,event:'grand-fes-2027',test,expiresAt});
+  const signed=await crypto.subtle.sign('HMAC',await reservationPolicyKey_(env),fesSessionBytes(payload));
+  const signature=Array.from(new Uint8Array(signed),n=>n.toString(16).padStart(2,'0')).join('');
+  return {ok:true,identityProof:{payload,signature},expiresAt};
+}
+async function readFesIdentity_(env,body,test) {
+  if(body.identityProof===undefined) {
+    if(body.clientVersion!=null) throw Error('invalid_line_identity');
+    return verifyLineIdToken_(body.idToken,env);
+  }
+  const proof=body.identityProof;
+  if(!proof || typeof proof.payload!=='string' || proof.payload.length>1000 || !/^[a-f0-9]{64}$/.test(proof.signature)) throw Error('invalid_line_identity');
+  const bytes=Uint8Array.from(proof.signature.match(/../g),hex=>parseInt(hex,16));
+  if(!await verifyReservationHmac_(env,bytes,fesSessionBytes(proof.payload))) throw Error('invalid_line_identity');
+  let value;
+  try {value=JSON.parse(proof.payload);} catch {throw Error('invalid_line_identity');}
+  if(value?.event!=='grand-fes-2027'||value.test!==test||value.aud!==String(env.LINE_LOGIN_CHANNEL_ID)||
+      !/^U[\da-f]{32}$/i.test(value.sub)||value.sub!==body.user||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=Date.now()) throw Error('invalid_line_identity');
+  return value;
+}
+
 async function handleGrandFes_(request, env, action,ctx) {
   const receivedAt = Date.now();
   try {
+    const {intakeFor,fesGas}=await import('./grand-fes-intake.js');
     const body = await readJsonBody_(request);
     const rehearsal = Object.hasOwn(body, 'rehearsalInvite');
-    if (rehearsal) {
-      const invite = body.rehearsalInvite;
-      if (typeof invite !== 'string' || !/^[a-f0-9]{48}$/.test(invite)) return json_({ok:false,message:'fes_invite'},403);
-      const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
-      const digest = Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,'0')).join('');
-      if (!constantTimeEqual_(digest, env.GRAND_FES_REHEARSAL_INVITE_HASH || '')) return json_({ok:false,message:'fes_invite'},403);
-    }
+    if (rehearsal && !await validFesInvite_(env,body.rehearsalInvite)) return json_({ok:false,message:'fes_invite'},403);
+    if (body.clientVersion!==undefined && body.clientVersion<2) return json_({ok:false,message:'fes_client_version'},409);
     if (action==='parking') {
       if (!rehearsal) return json_({ok:false,message:'fes_invite'},403);
       const object=ctx.exports.AvailabilitySnapshot.getByName('grand-fes-2027:rehearsal:parking',{locationHint:'apac'});
       const snapshot=await object.getRehearsalParking(body.allowRecent===true);
       return json_({ok:true,...snapshot,refreshNeeded:Date.now()-snapshot.checkedAt>5000},200);
     }
-    const identity = await verifyLineIdToken_(body.idToken, env);
+    if(action==='session') return json_(await issueFesSession_(env,body.idToken,rehearsal),200);
+    const identity = await readFesIdentity_(env,body,rehearsal);
     if (action==='state' || action==='order') {
       const store=intakeFor(ctx,rehearsal);
       if(action==='state') {
         if(body.code!=null && !/^[a-f0-9]{32}$/.test(body.code)) throw Error('fes_input');
-        return json_({ok:true,...await store.state(identity.sub,body.code)},200);
+        try {return json_({ok:true,...await store.state(identity.sub,body.code,rehearsal)},200);}
+        catch(error) {
+          if(env.GRAND_FES_INTAKE==='legacy') return json_({ok:true,state:'missing',hasHistory:true,legacy:true},200);
+          throw error;
+        }
       }
       if(env.GRAND_FES_INTAKE==='legacy') {
-        if(!fesOpen(receivedAt,rehearsal)) throw Error('fes_closed');
-        if(!/^[a-f0-9]{32}$/.test(body.code)) throw Error('fes_input');
-        const order=validateFesOrder(body.order);
-        const staged=await fesGas(env,ACTIVITY_GAS_ROUTE,JSON.stringify({source:'grand_fes_submit',lineUserId:identity.sub,
-          order,code:body.code,additional:body.additional===true,venueLink:body.venueLink,staffRehearsal:rehearsal}));
-        if(staged?.receipt?.id) return json_({ok:true,state:'confirmed',id:staged.receipt.id,code:body.code,legacy:true},200);
-        if(staged?.ok!==true || staged.confirmationCode!==body.code) throw Error(staged?.message||'fes_unavailable');
-        await env.LINE_WEBHOOK_QUEUE.send({v:2,kind:'grand_fes_confirm',user:identity.sub,code:body.code,at:receivedAt,test:rehearsal,expectVenueChat:false});
-        return json_({ok:true,state:'pending',code:body.code,legacy:true},200);
+        return json_({ok:true,...await store.legacyOrder(identity.sub,body,rehearsal,receivedAt)},200);
       }
       const result=await store.accept(identity.sub,body,rehearsal,receivedAt);
       if(result.state==='rejected') throw Error(result.reason);
