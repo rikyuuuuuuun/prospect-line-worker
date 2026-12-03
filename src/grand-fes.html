@@ -541,7 +541,7 @@ function refresh() {
 
 }
 function renderParking(data) {
-  if (rehearsal && parkingSnapshot) {
+  if (parkingSnapshot) {
     data.parkingAvailability=parkingSnapshot.parkingAvailability;
     data.parkingFull=data.parkingAvailability.state!=='available';
   }
@@ -551,7 +551,7 @@ function renderParking(data) {
   const remaining = availability?.remaining;
   const counted = open && Number.isInteger(remaining) && remaining > 0;
   const title = open ? '空きあり' : full ? '満車' : state === 'waiting' || state === 'priority' ? 'キャンセル待ち受付中' : '空き状況を確認中';
-  const previousCheck = rehearsal && parkingSnapshot?.refreshNeeded;
+  const previousCheck = parkingSnapshot?.refreshNeeded;
   const tone = previousCheck ? 'neutral' : open ? 'open' : full ? 'full' : state === 'unknown' ? 'neutral' : 'waiting';
   el('parkingBoard').dataset.tone = el('parkingJump').dataset.tone = tone;
   el('parkingSign').textContent = previousCheck ? 'P' : open ? '空' : full ? '満' : state === 'unknown' ? 'P' : '待';
@@ -571,14 +571,14 @@ function renderParking(data) {
     el('parkingLabel').textContent = 'ご家庭の駐車場は申込済みです（'+prior.id+'）';
     el('parkingHelp').textContent = '先の申込結果　'+prior.parkingLabel+'　追加の手続きは不要です。';
   }
-  el('parkingError').hidden = !rehearsal || !rehearsalParkingFailed;
-  if (rehearsal && parkingSnapshot) {
+  el('parkingError').hidden = !parkingFailed;
+  if (parkingSnapshot) {
     const checked=new Date(parkingSnapshot.checkedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
     el('parkingDetail').textContent+='（'+checked+' 確認）';
-    if (previousCheck && !prior && !rehearsalParkingFailed) el('parkingHelp').textContent='最新の空き台数を確認しています。入力を続けられます。';
+    if (previousCheck && !prior && !parkingFailed) el('parkingHelp').textContent='最新の空き台数を確認しています。入力を続けられます。';
   }
 }
-function updateRehearsalParking(initial=false) {
+function updateParking(initial=false) {
   if (parkingRead) return parkingRead;
   const button=el('parkingUpdate');
   button.disabled=true;button.textContent='更新中…';
@@ -586,11 +586,12 @@ function updateRehearsalParking(initial=false) {
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),14000);
     try {
       const response=await fetch('/api/grand-fes/parking',{method:'POST',headers:{'content-type':'application/json'},cache:'no-store',
-        body:JSON.stringify({rehearsalInvite,allowRecent}),signal:controller.signal});
+        body:JSON.stringify({clientVersion:boot.version,...(rehearsal ? {rehearsalInvite} : {}),allowRecent}),signal:controller.signal});
       const data=await response.json();
       if(!response.ok || !data.ok || !data.parkingAvailability) throw Error('fes_parking_unavailable');
-      parkingSnapshot={...data,refreshNeeded:allowRecent && data.refreshNeeded};
-      rehearsalParkingFailed=false;
+      parkingSnapshot={...data,refreshNeeded:data.stale===true || (allowRecent && data.refreshNeeded)};
+      if(data.stale===true) throw Error('fes_parking_unavailable');
+      parkingFailed=false;
       renderParking(settings);
       return data.refreshNeeded;
     } finally {clearTimeout(timer);}
@@ -598,7 +599,7 @@ function updateRehearsalParking(initial=false) {
   parkingRead=(async()=>{
     try { if(await read(initial) && initial) await read(false); }
     catch (_) {
-      rehearsalParkingFailed=true;
+      parkingFailed=true;
       if (parkingSnapshot) parkingSnapshot.refreshNeeded=true;
       el('parkingError').textContent=parkingSnapshot ? '更新できませんでした。表示は前回確認した時点の台数です。' : '駐車場の空き状況を取得できませんでした。「空きを更新」で再確認できます。';
       renderParking(settings);
