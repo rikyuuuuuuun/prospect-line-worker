@@ -128,8 +128,11 @@ export default {
         return json_({ok:false},403);
       }
       try {
-        const {handleVenueLine} = await import('./grand-fes-line.js');
-        const result = await handleVenueLine(path.split('/').pop(),await readJsonBody_(request),env,ROUTES,forwardToGas_);
+        const {relayVenueLine} = await import('./grand-fes-line.js');
+        const {intakeFor,fesGas}=await import('./grand-fes-intake.js');
+        const body=await readJsonBody_(request);
+        const store=ctx?.exports?.GrandFesIntake && body.id ? intakeFor(ctx,String(body.id).startsWith('TEST-')) : null;
+        const result = await relayVenueLine(path.split('/').pop(),body,env,ROUTES,fesGas,store);
         return json_(result,result.ok ? 200 : 503);
       } catch (_) { return json_({ok:false,state:'unavailable'},503); }
     }
@@ -262,6 +265,24 @@ async function handleLineWebhook_(request, env, rawRoute, ctx) {
   const valid = await verifyLineSignature_(body, signature, channelSecret);
   if (!valid) return json_({ ok: false, message: 'invalid_signature' }, 401);
 
+  if(env.GRAND_FES_RECEIPTS && env.LINE_WEBHOOK_MODE!=='sync' && new TextEncoder().encode(body).byteLength<=LINE_WEBHOOK_QUEUE_MAX_BYTES) {
+    let keyword;
+    try {
+      const {grandFesKeyword}=await import('./grand-fes-queue.js');
+      keyword=grandFesKeyword(routeKey,JSON.parse(body).events);
+    } catch { /* Other envelopes retain their existing validation and delivery. */ }
+    if(keyword) {
+      try {
+        await env.GRAND_FES_RECEIPTS.send(keyword,{contentType:'json'});
+        mirrorAInbox_(ctx,env,routeKey,JSON.parse(body).events);
+        return json_({ok:true},200);
+      } catch {
+        console.error(JSON.stringify({event:'grand_fes_keyword_enqueue',result:'retry',count:1}));
+        return json_({ok:false,message:'gas_unreachable'},502);
+      }
+    }
+  }
+
   if (env.LINE_WEBHOOK_MODE !== 'sync' && env.LINE_WEBHOOK_QUEUE &&
       new TextEncoder().encode(body).byteLength <= LINE_WEBHOOK_QUEUE_MAX_BYTES) {
     try {
@@ -305,22 +326,26 @@ async function prepareLineForward_(ctx, env, routeKey, body) {
   }
   // Optional A-only assistant mirror; existing GAS is still the primary receipt path.
   // Never hold or reject a LINE webhook because the assistant is unavailable.
+  mirrorAInbox_(ctx,env,routeKey,JSON.parse(forwardBody).events||[]);
+  return forwardBody;
+}
+function mirrorAInbox_(ctx,env,routeKey,events) {
   if (env.ASSISTANT_ENABLED === 'true' && routeKey.startsWith('a/') && ctx?.waitUntil) {
     ctx.waitUntil(import('./assistant.js').then(({ captureAInbox }) =>
-      captureAInbox(ctx, env, routeKey, JSON.parse(forwardBody).events || [])
+      captureAInbox(ctx, env, routeKey, events)
     ).catch(() => {
       console.error(JSON.stringify({ event: 'assistant_capture_failed', route: routeKey }));
     }));
   }
-  return forwardBody;
 }
 
 // Queue consumer. One message is one verified LINE envelope. Messages are forwarded one
 // at a time (GAS serialises intake behind a script lock anyway); a failure retries only
 // that message with exponential backoff, then moves to the dead-letter queue.
 export async function consumeLineWebhookBatch_(batch, env, ctx) {
+  const {fesGas}=await import('./grand-fes-intake.js');
   const { grandFesConfirmation, commitGrandFesBatch, deliverGrandFesBatch, GRAND_FES_RECEIPT_QUEUE } = await import('./grand-fes-queue.js');
-  if (batch.queue === GRAND_FES_RECEIPT_QUEUE) return deliverGrandFesBatch(batch.messages, env, ROUTES, forwardToGas_);
+  if (batch.queue === GRAND_FES_RECEIPT_QUEUE) return deliverGrandFesBatch(batch.messages,env,ROUTES,fesGas,ctx);
   const confirmed = [];
   const ordinary = [];
   for (const message of batch.messages) {
@@ -334,7 +359,7 @@ export async function consumeLineWebhookBatch_(batch, env, ctx) {
       confirmed.push({entry,message});
     } else ordinary.push(message);
   }
-  if (confirmed.length) await commitGrandFesBatch(confirmed, env, forwardToGas_);
+  if (confirmed.length) await commitGrandFesBatch(confirmed,env,fesGas,ctx);
   for (const message of ordinary) {
     const item = message.body;
     if (!item || item.v !== LINE_WEBHOOK_MESSAGE_VERSION || !ROUTES[item.route] || typeof item.body !== 'string') {

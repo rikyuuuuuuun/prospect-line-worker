@@ -68,6 +68,28 @@ it('rejects an invalid signature before anything is enqueued', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it('routes a signed A-team keyword to the receipt queue and mirrors the original message; rejects bad signatures and preserves mixed envelopes',async()=>{
+  const a='a/saitama-shibakawa',secret='example-secret-for-a-only';
+  const receipts=vi.fn().mockResolvedValue(undefined),ordinary=vi.fn().mockResolvedValue(undefined),mirror=vi.fn().mockResolvedValue(undefined),jobs=[];
+  const e={...chat,timestamp:Date.now(),source:{type:'user',userId:chat.source.userId},
+    message:{id:'message-123',type:'text',text:'グランドフェス控え'},replyToken:'test-reply'};
+  const bindings={...env,LINE_SECRET_A_SAITAMA_SHIBAKAWA:secret,LINE_WEBHOOK_MODE:'queue',ASSISTANT_ENABLED:'true',
+    GRAND_FES_RECEIPTS:{send:receipts},LINE_WEBHOOK_QUEUE:{send:ordinary}};
+  const ctx={exports:{AssistantInbox:{getByName:()=>({receive:mirror})}},waitUntil:p=>jobs.push(p)};
+  const dispatch=async(events,key=secret)=>{
+    const {request}=await signedRequest(events,key);
+    return worker.fetch(new Request('https://fixture.invalid/line/'+a,request),bindings,ctx);
+  };
+  expect((await dispatch([e],'wrong')).status).toBe(401);
+  expect(receipts).not.toHaveBeenCalled();expect(mirror).not.toHaveBeenCalled();
+  expect((await dispatch([e])).status).toBe(200);await Promise.all(jobs);
+  expect(receipts.mock.calls[0][0]).toMatchObject({kind:'keyword',route:a,user:chat.source.userId,test:false});
+  expect(mirror).toHaveBeenCalledTimes(1);expect(mirror.mock.calls[0][0][0].body).toBe('グランドフェス控え');
+  expect((await dispatch([e,chat])).status).toBe(200);
+  expect(ordinary).toHaveBeenCalledTimes(1);expect(receipts).toHaveBeenCalledTimes(1);
+  expect(network).not.toHaveBeenCalled();
+});
+
 it('falls back to the synchronous GAS forward when the enqueue fails', async () => {
   vi.spyOn(env.LINE_WEBHOOK_QUEUE, 'send').mockRejectedValue(new Error('queue unavailable'));
   network.mockImplementation(async () => Response.json({ ok: true }));
@@ -165,4 +187,30 @@ it('delivers committed receipts via their venue, retrying only unsuccessful push
   const result=await getQueueResult(batch,ctx);
   expect(pushes).toBe(2);expect(result.explicitAcks).toHaveLength(2);expect(result.explicitAcks).toContain(ids[2]);
   expect(result.retryMessages).toHaveLength(1);
+});
+
+it('persists a quota stop across consumer invocations, exposes it in health and preserves operator acknowledgement',async()=>{
+  const id='GF27-081',to='U'+'2'.repeat(32),retryKey=crypto.randomUUID();
+  let pushes=0,markReady=false;
+  network.mockImplementation(async(url,req)=>{
+    if(String(url).includes('/oauth2/')) return Response.json({access_token:'synthetic'});
+    if(String(url).includes('/message/push')) {
+      pushes++;return Response.json({message:'You have reached your monthly limit.'},{status:429});
+    }
+    const {source}=JSON.parse(req.body);
+    if(source==='grand_fes_receipts_read') return Response.json({ok:true,receipts:[{id,to,route,channelId:'2011408359',
+      retryKey,text:'【GRAND FES 2027　申込控え】\n'+id}]});
+    expect(source).toBe('grand_fes_receipts_hold');
+    return Response.json(markReady?{ok:true,receipts:[{id}]}:{ok:false,message:'fes_busy'});
+  });
+  const run=async()=>{
+    const batch=createMessageBatch('prospect-grand-fes-receipts',[message(id,{id,route})]);
+    await worker.queue(batch,env,{exports});return getQueueResult(batch,createExecutionContext());
+  };
+  const store=exports.GrandFesIntake.getByName('grand-fes-2027:live',{locationHint:'apac'});
+  expect((await run()).retryMessages).toHaveLength(1);
+  expect((await store.health()).monthly).toBe(1);
+  await store.review('ack-quota',id);markReady=true;
+  expect((await run()).explicitAcks).toEqual([id]);expect(pushes).toBe(1);
+  expect((await store.health()).monthly).toBe(0);
 });
