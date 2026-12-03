@@ -48,6 +48,12 @@ test('保存場所が使えない端末は従来と同じ1行。投稿直後に�
   const restricted=await preparePage({localStore:blocked});await restricted.run('replyDraft.ready');
   const submitted=submitReviewed(restricted);restricted.draft.resolve();await submitted;
   assert.equal(restricted.messages.length,1);
+  const both=fixture({localStore:blocked,query:venueQuery,background:true});
+  both.run("window.navigator={locks:{request:()=>Promise.reject(Error('denied'))}}");
+  await both.run('load()');both.run('restoreInputs('+JSON.stringify(input)+')');
+  both.get('entry').onsubmit({preventDefault(){}});await both.run('replyDraft.ready');
+  const fallback=submitReviewed(both);both.draft.resolve();await fallback;
+  assert.equal(both.messages.length,1);
   const sdk=Promise.withResolvers(),first=await preparePage({onSend:()=>sdk.promise});await first.run('replyDraft.ready');
   const done=submitReviewed(first);first.draft.resolve();await done;
   assert.equal(first.localStore.getItem('gf27-review:test:fixture'),null);

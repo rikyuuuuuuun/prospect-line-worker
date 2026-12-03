@@ -913,8 +913,17 @@ function showReview(o) {
 // Each open page owns one editor, including tabs duplicated from the same session storage.
 const editor=hex(crypto.getRandomValues(new Uint8Array(16)));
 let replyDraft,revision=0;
-function withDraftLock(key,callback) {
-  return window.navigator?.locks ? window.navigator.locks.request(key,callback) : callback();
+async function withDraftLock(draft,callback) {
+  let entered=false;
+  try {
+    const locks=window.navigator?.locks;
+    if(locks && !draft.lockDenied) return await locks.request(draft.key,()=>{entered=true;return callback();});
+  } catch(error) {
+    if(entered) throw error;
+    // Private browsing can restrict Web Locks and storage independently.
+    draft.lockDenied=true;
+  }
+  return callback();
 }
 function draftRef(draft) {return {editor,revision:draft.revision,until:Date.now()+15*60000};}
 function sameReview(record,draft) {return record?.editor===editor && record.revision===draft.revision;}
@@ -943,7 +952,7 @@ function prepareBackgroundReply(input) {
   replyDraft=draft;
   draft.ready=chatTimeout((async()=>{
     if((await client.permission.query('chat_message.write'))?.state!=='granted') return;
-    await withDraftLock(draft.key,()=>claimReview(draft));
+    await withDraftLock(draft,()=>claimReview(draft));
     const resumable=legacyDraft && legacyDraft.until>now() && legacyDraft.additional===additional && legacyDraft.input===JSON.stringify(input);
     const code=resumable ? legacyDraft.code : hex(crypto.getRandomValues(new Uint8Array(16)));
     const hash=await fingerprint(input);
@@ -958,7 +967,7 @@ function prepareBackgroundReply(input) {
     if(replyDraft===draft && !draft.finished && info.code===code && info.until>now() && ownsReview(draft)) {
       draft.intent={code,at:Date.now(),hash,scoped:true};
       draft.until=info.until;
-      if(draft.tracked) await withDraftLock(draft.key,()=>{
+      if(draft.tracked) await withDraftLock(draft,()=>{
         if(ownsReview(draft)) window.localStorage.setItem(draft.key,JSON.stringify(draftRef(draft)));
       });
     }
@@ -983,10 +992,14 @@ function signalCurrentDraft(draft) {
     }
     return posted;
   };
-  if(!draft.tracked || !window.navigator?.locks) return post();
-  // Release the origin lock after invoking the SDK, without waiting for LINE.
-  return window.navigator.locks.request(draft.key,{ifAvailable:true},lock=>({posted:lock && post()}))
-    .then(result=>result.posted||false,()=>false);
+  if(!draft.tracked || draft.lockDenied) return post();
+  try {
+    const locks=window.navigator?.locks;
+    if(!locks) return post();
+    // Release the origin lock after invoking the SDK, without waiting for LINE.
+    return locks.request(draft.key,{ifAvailable:true},lock=>({posted:lock && post()}))
+      .then(result=>result.posted||false,()=>false);
+  } catch(_) {return false;}
 }
 function restoreInputs(o) {
   el('children').replaceChildren();
