@@ -510,7 +510,7 @@ test('本文がない履歴・違う受付番号・テストと本番の取り�
   }
 });
 
-async function submitSibling({context='utou',consent=true,orderState='pending',differentCode=false,
+async function submitSibling({context='utou',orderState='pending',differentCode=false,
                             receiptId='TEST-GF27-002',verified=true,pendingChecks=0}={}) {
   const older=confirmedReceipt(),current=confirmedReceipt('TEST-GF27-002');
   const info={ok:true,receipt:receiptId===older.id?older:current,history:[older,current]};
@@ -527,9 +527,8 @@ async function submitSibling({context='utou',consent=true,orderState='pending',d
   await f.run('load()');await f.get('addOrder').onclick();
   f.run('restoreInputs('+JSON.stringify(input)+')');f.get('entry').onsubmit({preventDefault(){}});
   f.get('confirm').click();assert.match(f.get('parkingQuestion').textContent,/駐車場/);
-  const combined=f.get('parkingSubmitWithReceipt');
-  assert.equal(combined.hidden,context!=='utou');
-  await (consent && !combined.hidden ? combined : f.get('parkingSubmit')).onclick();
+  assert.deepEqual(Array.from(f.get('parkingDialog').querySelectorAll('button'),b=>b.textContent),['申し込む','前画面に戻る']);
+  await f.get('parkingSubmit').onclick();
   assert.equal(f.messages.length,0);
   assert.match(f.get('submittedInfo').textContent,/お待ちください.*同じリンク/);
   assert.doesNotMatch(f.get('submitted').textContent,/控えが届|控えを残しました/);
@@ -537,20 +536,22 @@ async function submitSibling({context='utou',consent=true,orderState='pending',d
   assert.equal(f.get('toChat').className,'secondary');
   return {f,current,older};
 }
-test('駐車場を確認して控え付きを選ぶと、前面にいる間に今回確定した子の分だけ1回投稿する',async()=>{
+test('「申し込む」の1回で、駐車場の確保済みの兄弟申込でも今回の確定控えだけを自動送信する',async()=>{
   const {f,current}=await submitSibling();
-  await f.get('checkReceipt').onclick();
+  assert.match(f.get('parkingQuestion').textContent,/先の申込で1台確保済み/);
+  f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText,current.text]);
   assert.ok(f.calls.filter(c=>c[0]==='chat-proof').every(([,b])=>b.receiptId===current.id));
   const latest=f.get('history').firstElementChild;
   assert.match(latest.firstElementChild.textContent,/TEST-GF27-002/);
   assert.equal(latest.open,true);
   assert.equal(latest.firstElementChild.nextElementSibling.className,'actions');
+  assert.equal(latest.querySelector('.actions').hidden,true);
   assert.ok(f.get('history').nextElementSibling.contains(f.get('addOrder')));
   await f.get('checkReceipt').onclick();assert.equal(f.messages.length,2);
 });
-test('申込だけ・グループ・外部・前面切替・別の受付番号・別の送信番号・既存扱いでは本文も合図も投稿しない',async()=>{
-  for(const opts of [{consent:false},{context:'group'},{context:'external'},{blur:true},{receiptId:'TEST-GF27-001'},
+test('グループ・外部・前面切替・別の受付番号・別の送信番号・既存扱いでは本文も合図も投稿しない',async()=>{
+  for(const opts of [{context:'group'},{context:'external'},{blur:true},{receiptId:'TEST-GF27-001'},
                       {differentCode:true},{orderState:'confirmed'}]){
     const {f}=await submitSibling(opts);
     if(opts.blur) f.dom.dispatchEvent(new f.dom.Event('blur'));
@@ -563,13 +564,16 @@ test('申込時の控え送信の意思は再読込へ持ち越さず、個人�
   const {f,current}=await submitSibling({verified:false});
   const reopened=receiptFixture([current],{localStore:f.localStore,tabStore:f.tabStore,onChatProof:proofOK});
   await reopened.run('load()');assert.equal(reopened.messages.length,0);
-  assert.equal(reopened.get('history').querySelector('button.primary').textContent,'このトークに控えを残す');
+  assert.equal(reopened.get('history').querySelector('button.primary').textContent,'申込控えを受け取る');
   await f.get('checkReceipt').onclick();assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText]);
   assert.equal(f.get('history').querySelector('button.primary').textContent,'会場の公式LINEで控えを受け取る');
 });
-test('4回の自動照会が終わると再確認を案内し、同じ画面の手動確認も選択済みの受取を引き継ぐ',async()=>{
-  const {f,current}=await submitSibling({pendingChecks:4});
-  for(let i=0;i<4;i++) {f.checkTimer();await new Promise(resolve=>setImmediate(resolve));}
+test('混雑時も確定を待って自動送信し、長時間未確定なら再確認から同じ控えを受け取れる',async()=>{
+  const delayed=await submitSibling({pendingChecks:4});
+  for(let i=0;i<5;i++) {delayed.f.checkTimer();await new Promise(resolve=>setImmediate(resolve));}
+  assert.deepEqual(delayed.f.messages.map(m=>m[0].text),[challengeText,delayed.current.text]);
+  const {f,current}=await submitSibling({pendingChecks:10});
+  for(let i=0;i<10;i++) {f.checkTimer();await new Promise(resolve=>setImmediate(resolve));}
   assert.match(f.get('checkResult').textContent,/受付状況を確認する.*押してください/);
   assert.equal(f.messages.length,0);
   await f.get('checkReceipt').onclick();assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText,current.text]);
