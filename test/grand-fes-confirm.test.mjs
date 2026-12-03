@@ -509,8 +509,40 @@ test('通信失敗後に内容を変えたら以前の番号を照会し、未�
     f.get('entry').onsubmit({preventDefault(){}});await submitReviewed(f);
     f.get('edit').click();f.get('children').querySelector('[name=child]').value='別の子';
     f.get('entry').onsubmit({preventDefault(){}});await submitReviewed(f);
-    assert.equal(f.get('submitted').hidden,false);assert.deepEqual(checks,[codes[0]]);
-    assert.equal(new Set(codes).size,oldState==='missing'?2:1);
+    assert.deepEqual(checks,[codes[0]]);
+    if(oldState==='pending'){
+      // The earlier order arrived. The edited one is neither sent nor shown as sent until pressed again.
+      assert.equal(codes.length,1);assert.equal(f.get('submitted').hidden,true);assert.equal(f.get('review').hidden,false);
+      assert.match(f.get('status').textContent,/今の内容はまだ送信していません/);
+      await submitReviewed(f);
+    }
+    assert.equal(f.get('submitted').hidden,false);assert.equal(new Set(codes).size,2);
+  }
+});
+test('送信直後に閉じてすぐ開き直し、未着のうちに別の内容を入れても、前の申込の確定を今回の完了として見せない',async()=>{
+  for(const later of ['pending','confirmed']){
+    const lost=Promise.withResolvers(),codes=[];
+    const first=fixture({query:venueQuery,onOrder:async(b,reply)=>{codes.push(b.code);await lost.promise;return reply({ok:true,state:'pending',code:b.code});}});
+    await first.run('load()');first.run('restoreInputs('+JSON.stringify(input)+')');
+    first.get('entry').onsubmit({preventDefault(){}});const flight=submitReviewed(first);
+    while(!codes.length) await new Promise(resolve=>setImmediate(resolve));
+    const sent=[];let checks=0;
+    const f=fixture({query:venueQuery,background:true,localStore:first.localStore,tabStore:first.tabStore,
+      onOrder:(b,reply)=>{sent.push(b);return reply({ok:true,state:'pending',code:b.code});},
+      onState:(b,_,reply)=>{const state=b.code!==codes[0]?'confirmed':checks++?later:'missing';
+        return reply({ok:true,state,code:b.code,id:state==='confirmed'?(b.code===codes[0]?'TEST-GF27-001':'TEST-GF27-002'):undefined,hasHistory:true});}});
+    await f.run('load()');
+    const other={...input,children:[{...input.children[0],name:'別の子'}]};
+    f.run('restoreInputs('+JSON.stringify(other)+')');f.get('entry').onsubmit({preventDefault(){}});await submitReviewed(f);
+    assert.equal(sent.length,0);assert.equal(f.get('submitted').hidden,true);assert.equal(f.get('review').hidden,false);
+    assert.equal(f.get('status').hidden,false);assert.match(f.get('status').textContent,/今の内容はまだ送信していません/);
+    assert.equal(f.run('readSent()'),null);
+    await f.run('replyDraft?.ready');await submitReviewed(f);
+    assert.equal(sent.length,1);assert.notEqual(sent[0].code,codes[0]);assert.equal(sent[0].order.children[0].name,'別の子');
+    assert.equal(f.messages.length,1);
+    await f.get('checkReceipt').onclick();
+    assert.equal(f.get('checkResult').textContent,'受付番号 TEST-GF27-002');
+    lost.resolve();await flight;
   }
 });
 

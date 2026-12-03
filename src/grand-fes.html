@@ -430,6 +430,7 @@ function friendly(error) {
     fes_phone:'当日連絡のつく電話番号を、市外局番または国番号から入力してください。',
     fes_kana:'お子さまのフリガナをカタカナで入力してください。',
     fes_gender:'お子さまごとに性別を選んでください。',
+    fes_earlier_received:'ひとつ前のお申し込みは受け付けています。今の内容はまだ送信していません。この内容でも申し込む場合は、もう一度「この内容で申し込む」を押してください。',
     fes_numbers_exhausted:'受付番号の上限に達しました。お申し込みについては所属会場にお問い合わせください。',
     fes_duplicate_child:'同じお子さまが二度入力されています。参加者をご確認ください。',
     fes_child_registered:'すでに受付済みのお子さまが含まれています。控えを確認し、今回追加するお子さまだけを入力してください。',
@@ -933,9 +934,7 @@ async function fingerprint(input) {
 }
 async function previousAccepted(intent) {
   const state=await api('state',{code:intent.code});
-  if(state.state==='missing'||state.state==='rejected') return false;
-  showSubmitted({...intent,accepted:true});
-  return true;
+  return state.state!=='missing' && state.state!=='rejected';
 }
 function showSubmitted(sent) {
   clearTimeout(receiptTimer);
@@ -984,8 +983,13 @@ async function confirmOrder() {
     const hash=staged ? draft.intent.hash : await fingerprint(input);
     let intent=readSent();
     if(intent && intent.hash!==hash) {
-      // A received order stays as it is. Different contents are a new order on the same form.
-      if(!intent.accepted && await previousAccepted(intent)) return;
+      // A received order stays as it is. Different contents are a new order, sent only
+      // after the parent knows that the earlier one arrived and this one has not been sent.
+      if(!intent.accepted && await previousAccepted(intent)) {
+        rememberSent(null);
+        prepareBackgroundReply(input);
+        throw Error('fes_earlier_received');
+      }
       intent=null;
     }
     if(!intent && staged) intent=draft.intent;
@@ -1010,7 +1014,7 @@ async function confirmOrder() {
         sent.replyRequested=true;if(!sent.id) rememberSent(sent);updateSubmittedInfo(sent);
       });
     }
-  }catch(error){status(friendly(error),true);}
+  }catch(error){status(friendly(error),true);el('status').scrollIntoView({block:'center'});}
   finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
 el('toChat').onclick=()=>client.closeWindow();
