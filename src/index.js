@@ -97,14 +97,51 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = normalizePath_(url.pathname);
-    if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send','internal/grand-fes/requested'].includes(path)) {
+    if (request.method==='GET' && path==='health/grand-fes') {
+      try {
+        const {intakeFor}=await import('./grand-fes-intake.js');
+        const [live,rehearsal]=await Promise.all([false,true].map(test=>intakeFor(ctx,test).health()));
+        const ok=live.ok && rehearsal.ok;
+        return json_({ok,live,rehearsal},ok?200:503);
+      } catch {return json_({ok:false,state:'unavailable'},503);}
+    }
+    if(request.method==='POST' && ['prepare','review','retry','ack-quota','form-order'].some(action=>path==='internal/grand-fes/'+action)) {
+      if(!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY,request.headers.get('authorization')||'')) return json_({ok:false},403);
+      try {
+        const {intakeFor}=await import('./grand-fes-intake.js');
+        const body=await readJsonBody_(request);
+        const action=path.split('/').pop();
+        const store=intakeFor(ctx,action==='form-order'?false:body.test===true);
+        if(action==='prepare') {await store.ensureSeed(body.test===true);return json_({ok:true,mode:env.GRAND_FES_INTAKE},200);}
+        if(action==='form-order') {
+          if(env.GRAND_FES_INTAKE==='legacy' && !(await store.health()).pending) return json_({ok:true,mode:'legacy'},200);
+          return json_({ok:true,...await store.acceptForm(body.user,body.order,body.at)},200);
+        }
+        if(action==='review') return json_({ok:true,items:await store.review('list')},200);
+        if(!(action==='ack-quota'?/^(?:TEST-)?GF27-\d{3}$/:/^[a-f0-9]{32}$/).test(body.code)) return json_({ok:false},400);
+        const outcome=await store.review(action,body.code);
+        return json_(outcome,outcome.ok?200:404);
+      } catch {return json_({ok:false,state:'unavailable'},503);}
+    }
+    if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send','internal/grand-fes/requested','internal/grand-fes/reply-only'].includes(path)) {
       if (!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY, request.headers.get('authorization') || '')) {
         return json_({ok:false},403);
       }
       try {
-        const {handleVenueLine} = await import('./grand-fes-line.js');
-        const result = await handleVenueLine(path.split('/').pop(),await readJsonBody_(request),env,ROUTES,forwardToGas_);
-        return json_(result,result.ok ? 200 : 503);
+        const body=await readJsonBody_(request);
+        if(path.endsWith('/reply-only')) {
+          const {validKeywordJob}=await import('./grand-fes-queue.js');
+          const job={kind:'keyword',route:body.route,user:body.user,test:body.test,at:body.at,
+            eventId:body.eventId,replyToken:body.replyToken,...(body.id?{id:body.id}:{})};
+          if(!validKeywordJob(job,ROUTES) || Date.now()-job.at>=50000 || Date.now()<job.at || !env.GRAND_FES_RECEIPTS) {
+            return json_({ok:true,state:'unavailable'},200);
+          }
+          await env.GRAND_FES_RECEIPTS.send(job,{contentType:'json'});
+          return json_({ok:true,state:'queued'},200);
+        }
+        const {handleVenueLine}=await import('./grand-fes-line.js');
+        const result=await handleVenueLine(path.split('/').pop(),body,env,ROUTES);
+        return json_(result,result.ok || result.state==='liff_only'?200:503);
       } catch (_) { return json_({ok:false,state:'unavailable'},503); }
     }
 
@@ -155,15 +192,13 @@ export default {
       const params = state.includes('?') ? state.slice(state.indexOf('?') + 1) : state;
       if ((url.searchParams.get('activity') || new URLSearchParams(params).get('activity')) === 'grand-fes-2027') {
         const { default: template } = await import('./grand-fes.html');
-        const page=template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID);
-        if (url.searchParams.has('rehearsal') || new URLSearchParams(params).has('rehearsal')) {
-          // Start the form independently from LINE's CDN on the staff rehearsal route.
-          const response=html_(page.replace('<script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>',
-            '<link rel="preconnect" href="https://static.line-scdn.net">'));
-          response.headers.set('cache-control','no-store');
-          return response;
-        }
-        return html_(page);
+        const invite=url.searchParams.get('rehearsal')??new URLSearchParams(params).get('rehearsal');
+        if(invite!==null && !await validFesInvite_(env,invite)) return json_({ok:false,message:'fes_invite'},403);
+        const boot={now:Date.now(),test:invite!==null,version:2};
+        const page=template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID).replace('__FES_BOOT__',JSON.stringify(boot));
+        const response=html_(page);
+        response.headers.set('cache-control','private, no-cache');
+        return response;
       }
       return html_(buildActivityApplicationHtml_(ACTIVITY_LIFF_ID));
     }
@@ -171,7 +206,7 @@ export default {
     if (request.method === 'GET' && path === 'api/grand-fes/time') {
       return json_({ now: Date.now() }, 200);
     }
-    if (request.method === 'POST' && ['form', 'submit', 'confirm', 'receipt','parking'].some(action => path === 'api/grand-fes/' + action)) {
+    if (request.method === 'POST' && ['form','submit','confirm','receipt','parking','session','order','state','chat-proof','venue-chat'].some(action => path === 'api/grand-fes/' + action)) {
       return handleGrandFes_(request, env, path.split('/').pop(),ctx);
     }
 
@@ -213,6 +248,12 @@ function route_(secretBinding, team, venue, publicVenue, fixedClass) {
   });
 }
 
+async function acceptGrandFesChatProof_(event,route,ctx) {
+  if(typeof event?.message?.text!=='string' || !event.message.text.startsWith('グランドフェス トーク確認 ')) return false;
+  const proof=await import('./grand-fes-chat-proof.js');
+  return proof.acceptGrandFesChatProof_(event,route,ctx);
+}
+
 // LINE waits only 2 seconds for a webhook response, while a GAS intake takes 2-6 seconds
 // under its script lock. Answer LINE after a durable enqueue and forward from the queue
 // consumer; GAS deduplicates by webhookEventId, so at-least-once delivery is safe.
@@ -234,9 +275,16 @@ async function handleLineWebhook_(request, env, rawRoute, ctx) {
   }
 
   const signature = request.headers.get('x-line-signature') || '';
-  const body = await request.text();
+  let body = await request.text();
   const valid = await verifyLineSignature_(body, signature, channelSecret);
   if (!valid) return json_({ ok: false, message: 'invalid_signature' }, 401);
+
+  try {
+    body=await separateFesEvents_(ctx,env,routeKey,body);
+    if(body===null) return json_({ok:true},200);
+  } catch {
+    return json_({ok:false,message:'gas_unreachable'},502);
+  }
 
   if (env.LINE_WEBHOOK_MODE !== 'sync' && env.LINE_WEBHOOK_QUEUE &&
       new TextEncoder().encode(body).byteLength <= LINE_WEBHOOK_QUEUE_MAX_BYTES) {
@@ -264,53 +312,96 @@ async function handleLineWebhook_(request, env, rawRoute, ctx) {
   }
 }
 
+async function separateFesEvents_(ctx,env,routeKey,body) {
+  const envelope=JSON.parse(body);
+  if(!Array.isArray(envelope.events)) return body;
+  const {grandFesKeyword,validKeywordJob}=await import('./grand-fes-queue.js');
+  const other=[],mirrored=[];
+  for(const event of envelope.events) {
+    if(await acceptGrandFesChatProof_(event,routeKey,ctx)) continue;
+    const text=event?.message?.text;
+    if(event?.type==='message' && event.message.type==='text' && typeof text==='string' &&
+      /^【GRAND FES 2027　(?:申込控え|実機テスト控え)】\r?\n/.test(text)) continue;
+    const keyword=grandFesKeyword(routeKey,[event]);
+    if(keyword) {
+      // A delayed envelope is also removed here: never forward it to a legacy paid sender.
+      if(validKeywordJob(keyword,ROUTES) && Date.now()>=keyword.at && Date.now()-keyword.at<50000 && env.GRAND_FES_RECEIPTS) {
+        await env.GRAND_FES_RECEIPTS.send(keyword,{contentType:'json'});
+      }
+      mirrored.push(event);
+    } else if(event?.message?.type==='text' && ['グランドフェス控え','グランドフェステスト控え'].includes(event.message.text?.trim?.())) {
+      // An old GAS trims these words; only the exact one-to-one keyword can obtain a free reply.
+      mirrored.push(event);
+    } else other.push(event);
+  }
+  if(mirrored.length) mirrorAInbox_(ctx,env,routeKey,mirrored);
+  if(other.length===envelope.events.length) return body;
+  return other.length?JSON.stringify({...envelope,events:other}):null;
+}
+
 // Returns the body to forward to GAS, or null when nothing is left to forward.
 async function prepareLineForward_(ctx, env, routeKey, body) {
   // The new receipt may arrive before the outbox has synced to GAS. Suppress
   // only receipts whose sender/route/request ID already has durable acceptance.
   // All ordinary chat and legacy events keep the existing forwarding path.
+  body=await separateFesEvents_(ctx,env,routeKey,body); // Also handles webhook envelopes queued before rollout.
+  if(body===null) return null;
   const envelope = JSON.parse(body);
   let forwardBody = body;
   if (Array.isArray(envelope.events)) {
-    const events = [];
+    const events = [],confirmations=[];
+    const {grandFesConfirmation,commitSignedFesEntries}=await import('./grand-fes-queue.js');
     for (const event of envelope.events) {
+      const entry=grandFesConfirmation({v:1,route:routeKey,body:JSON.stringify({events:[event]})},ROUTES);
+      if(entry) {
+        confirmations.push(entry);
+        mirrorAInbox_(ctx,env,routeKey,[event]);
+        continue;
+      }
       if (!await isAcceptedReservationReceipt_(ctx, routeKey, event)) events.push(event);
+    }
+    if(confirmations.length) {
+      const {fesGas}=await import('./grand-fes-intake.js');
+      for(let i=0;i<confirmations.length;i+=10) {
+        const entries=confirmations.slice(i,i+10),results=await commitSignedFesEntries(entries,env,fesGas,ctx);
+        if(results && entries.some(e=>!results.some(r=>r.code===e.code && r.state!=='retry'))) throw Error('fes_ledger_unavailable');
+      }
     }
     if (!events.length && envelope.events.length) return null;
     if (events.length !== envelope.events.length) forwardBody = JSON.stringify({ ...envelope, events });
   }
   // Optional A-only assistant mirror; existing GAS is still the primary receipt path.
   // Never hold or reject a LINE webhook because the assistant is unavailable.
+  mirrorAInbox_(ctx,env,routeKey,JSON.parse(forwardBody).events||[]);
+  return forwardBody;
+}
+function mirrorAInbox_(ctx,env,routeKey,events) {
   if (env.ASSISTANT_ENABLED === 'true' && routeKey.startsWith('a/') && ctx?.waitUntil) {
     ctx.waitUntil(import('./assistant.js').then(({ captureAInbox }) =>
-      captureAInbox(ctx, env, routeKey, JSON.parse(forwardBody).events || [])
+      captureAInbox(ctx, env, routeKey, events)
     ).catch(() => {
       console.error(JSON.stringify({ event: 'assistant_capture_failed', route: routeKey }));
     }));
   }
-  return forwardBody;
 }
 
 // Queue consumer. One message is one verified LINE envelope. Messages are forwarded one
 // at a time (GAS serialises intake behind a script lock anyway); a failure retries only
 // that message with exponential backoff, then moves to the dead-letter queue.
 export async function consumeLineWebhookBatch_(batch, env, ctx) {
+  const {fesGas}=await import('./grand-fes-intake.js');
   const { grandFesConfirmation, commitGrandFesBatch, deliverGrandFesBatch, GRAND_FES_RECEIPT_QUEUE } = await import('./grand-fes-queue.js');
-  if (batch.queue === GRAND_FES_RECEIPT_QUEUE) return deliverGrandFesBatch(batch.messages, env, ROUTES, forwardToGas_);
+  if (batch.queue === GRAND_FES_RECEIPT_QUEUE) return deliverGrandFesBatch(batch.messages,env,ROUTES,fesGas,ctx);
   const confirmed = [];
   const ordinary = [];
   for (const message of batch.messages) {
-    if (message.body?.kind === 'grand_fes_confirm' && !env.GRAND_FES_RECEIPTS) {
-      message.retry({delaySeconds:15});
-      continue;
-    }
-    const entry = env.GRAND_FES_RECEIPTS && grandFesConfirmation(message.body, ROUTES);
+    const entry = grandFesConfirmation(message.body, ROUTES);
     if (entry) {
-      if (message.body.v === 1) await prepareLineForward_(ctx, env, entry.route, message.body.body);
+      if (message.body.v === 1) mirrorAInbox_(ctx,env,entry.route,JSON.parse(message.body.body).events);
       confirmed.push({entry,message});
     } else ordinary.push(message);
   }
-  if (confirmed.length) await commitGrandFesBatch(confirmed, env, forwardToGas_);
+  if (confirmed.length) await commitGrandFesBatch(confirmed,env,fesGas,ctx);
   for (const message of ordinary) {
     const item = message.body;
     if (!item || item.v !== LINE_WEBHOOK_MESSAGE_VERSION || !ROUTES[item.route] || typeof item.body !== 'string') {
@@ -781,9 +872,11 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
 }
 
 // Only a checked, aggregate-only response may enter the separately named rehearsal snapshot.
-export async function fetchRehearsalParking_(env) {
-  const result=await forwardAvailabilityToGas_(env,ACTIVITY_GAS_ROUTE,
-    JSON.stringify({source:'grand_fes_rehearsal_parking'}),Date.now()+10000);
+export async function fetchRehearsalParking_(env,test=true) {
+  const {fesGas}=await import('./grand-fes-intake.js');
+  const result=await fesGas(env,ACTIVITY_GAS_ROUTE,JSON.stringify({
+    source:test?'grand_fes_rehearsal_parking':'grand_fes_parking'
+  }));
   const parking=result?.parkingAvailability;
   if(result?.ok!==true || !Number.isSafeInteger(result.checkedAt) || Math.abs(Date.now()-result.checkedAt)>20000 ||
       !parking || !['available','full','priority'].includes(parking.state) || parking.capacity!==180 ||
@@ -793,27 +886,74 @@ export async function fetchRehearsalParking_(env) {
   return {checkedAt:result.checkedAt,parkingAvailability:{state,remaining,capacity}};
 }
 
+async function validFesInvite_(env,invite) {
+  if(typeof invite!=='string' || !/^[a-f0-9]{48}$/.test(invite)) return false;
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
+  const digest=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+  return constantTimeEqual_(digest,env.GRAND_FES_REHEARSAL_INVITE_HASH||'');
+}
+
+const fesSessionBytes=payload=>new TextEncoder().encode('prospect-grand-fes-session-v1\n'+payload);
+async function issueFesSession_(env,idToken,test) {
+  const identity=await verifyLineIdToken_(idToken,env,{attempts:1,timeoutMs:6000});
+  const expiresAt=Date.now()+6*3600000;
+  const payload=JSON.stringify({aud:String(env.LINE_LOGIN_CHANNEL_ID),sub:identity.sub,event:'grand-fes-2027',test,expiresAt});
+  const signed=await crypto.subtle.sign('HMAC',await reservationPolicyKey_(env),fesSessionBytes(payload));
+  const signature=Array.from(new Uint8Array(signed),n=>n.toString(16).padStart(2,'0')).join('');
+  return {ok:true,identityProof:{payload,signature},expiresAt};
+}
+async function readFesIdentity_(env,body,test) {
+  if(body.identityProof===undefined) {
+    if(body.clientVersion!=null) throw Error('invalid_line_identity');
+    return verifyLineIdToken_(body.idToken,env);
+  }
+  const proof=body.identityProof;
+  if(!proof || typeof proof.payload!=='string' || proof.payload.length>1000 || !/^[a-f0-9]{64}$/.test(proof.signature)) throw Error('invalid_line_identity');
+  const bytes=Uint8Array.from(proof.signature.match(/../g),hex=>parseInt(hex,16));
+  if(!await verifyReservationHmac_(env,bytes,fesSessionBytes(proof.payload))) throw Error('invalid_line_identity');
+  let value;
+  try {value=JSON.parse(proof.payload);} catch {throw Error('invalid_line_identity');}
+  if(value?.event!=='grand-fes-2027'||value.test!==test||value.aud!==String(env.LINE_LOGIN_CHANNEL_ID)||
+      !/^U[\da-f]{32}$/i.test(value.sub)||value.sub!==body.user||!Number.isSafeInteger(value.expiresAt)||value.expiresAt<=Date.now()) throw Error('invalid_line_identity');
+  return value;
+}
+
 async function handleGrandFes_(request, env, action,ctx) {
   const receivedAt = Date.now();
   try {
+    const {intakeFor,fesGas}=await import('./grand-fes-intake.js');
     const body = await readJsonBody_(request);
     const rehearsal = Object.hasOwn(body, 'rehearsalInvite');
-    if (rehearsal) {
-      const invite = body.rehearsalInvite;
-      if (typeof invite !== 'string' || !/^[a-f0-9]{48}$/.test(invite)) return json_({ok:false,message:'fes_invite'},403);
-      const bytes = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
-      const digest = Array.from(new Uint8Array(bytes), n=>n.toString(16).padStart(2,'0')).join('');
-      if (!constantTimeEqual_(digest, env.GRAND_FES_REHEARSAL_INVITE_HASH || '')) return json_({ok:false,message:'fes_invite'},403);
-    }
+    if (rehearsal && !await validFesInvite_(env,body.rehearsalInvite)) return json_({ok:false,message:'fes_invite'},403);
+    if (body.clientVersion!==undefined && body.clientVersion<2) return json_({ok:false,message:'fes_client_version'},409);
     if (action==='parking') {
-      if (!rehearsal) return json_({ok:false,message:'fes_invite'},403);
-      const object=ctx.exports.AvailabilitySnapshot.getByName('grand-fes-2027:rehearsal:parking',{locationHint:'apac'});
-      const snapshot=await object.getRehearsalParking(body.allowRecent===true);
-      return json_({ok:true,...snapshot,refreshNeeded:Date.now()-snapshot.checkedAt>5000},200);
+      const object=ctx.exports.AvailabilitySnapshot.getByName('grand-fes-2027:'+(rehearsal?'rehearsal':'live')+':parking',{locationHint:'apac'});
+      const snapshot=await object.getRehearsalParking(body.allowRecent===true,rehearsal);
+      if(!snapshot) return json_({ok:true,parkingAvailability:null,checkedAt:null,refreshNeeded:false},200);
+      return json_({ok:true,...snapshot,refreshNeeded:snapshot.stale===true || Date.now()-snapshot.checkedAt>5000},200);
     }
-    const identity = await verifyLineIdToken_(body.idToken, env);
+    if(action==='session') return json_(await issueFesSession_(env,body.idToken,rehearsal),200);
+    const identity = await readFesIdentity_(env,body,rehearsal);
+    if(action==='chat-proof' || action==='venue-chat') {
+      const {receiptChatAction}=await import('./grand-fes-chat-proof.js');
+      return json_(await receiptChatAction(action,body,identity.sub,rehearsal,env,ctx,ROUTES,fesGas),200);
+    }
+    if (action==='state' || action==='order') {
+      const store=intakeFor(ctx,rehearsal);
+      if(action==='state') {
+        if(body.code!=null && !/^[a-f0-9]{32}$/.test(body.code)) throw Error('fes_input');
+        try {return json_({ok:true,...await store.state(identity.sub,body.code,rehearsal)},200);}
+        catch(error) {
+          if(env.GRAND_FES_INTAKE==='legacy') return json_({ok:true,state:'missing',hasHistory:true,legacy:true},200);
+          throw error;
+        }
+      }
+      const result=await store.submitPublic(identity.sub,body,rehearsal,receivedAt,env.GRAND_FES_INTAKE==='legacy');
+      if(result.state==='rejected') throw Error(result.reason);
+      return json_({ok:true,...result},200);
+    }
     if (action === 'confirm') {
-      if (!env.LINE_WEBHOOK_QUEUE || !env.GRAND_FES_RECEIPTS) return json_({ok:false,message:'fes_unavailable'},503);
+      if (!env.LINE_WEBHOOK_QUEUE) return json_({ok:false,message:'fes_unavailable'},503);
       if (typeof body.code !== 'string' || !/^[a-f0-9]{32}$/.test(body.code) || typeof body.expectVenueChat !== 'boolean') {
         return json_({ok:false,message:'fes_input'},400);
       }
@@ -824,14 +964,15 @@ async function handleGrandFes_(request, env, action,ctx) {
       return json_({ok:true,queued:true},200);
     }
     const order = body.order || {};
-    const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
+    const result = await fesGas(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
       ...(body.includeHistory === true ? {includeHistory:true} : {}),
       ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
       ...(action === 'submit' && body.venueOnly === true ? {venueOnly:true} : {}),
       ...(action === 'submit' && typeof body.venueLink === 'string' && /^[a-f0-9]{16}$/.test(body.venueLink) ? {venueLink:body.venueLink} : {}),
       ...(action !== 'submit' && body.code !== undefined ? {code:body.code} : {}),
-      ...(rehearsal ? {staffRehearsal:true,...(body.separateParking===true ? {separateParking:true} : {})} : {}),
+      ...(rehearsal ? {staffRehearsal:true} : {}),
+      ...(body.separateParking===true ? {separateParking:true} : {}),
       ...(rehearsal && action === 'form' && body.resumeDraft === true ? {resumeDraft:true} : {}),
       order: action === 'submit' ? {
         school: order.school, children: order.children, phone: order.phone, extra: order.extra, parking: order.parking,
@@ -853,6 +994,9 @@ async function handleGrandFes_(request, env, action,ctx) {
     return json_({ ok: false, message: status ? result.message : 'fes_unavailable' }, status || 503);
   } catch (error) {
     if (error.message === 'invalid_line_identity') return json_({ ok: false, message: 'invalid_line_identity' }, 401);
+    const codes={fes_no_receipt:404,fes_gender:400,fes_phone:400,fes_kana:400,fes_input:400,fes_duplicate_child:400,
+      fes_child_registered:409,fes_closed:409,fes_numbers_exhausted:409};
+    if(Object.hasOwn(codes,error.message)) return json_({ok:false,message:error.message},codes[error.message]);
     return json_({ ok: false, message: 'fes_unavailable' }, 503);
   }
 }

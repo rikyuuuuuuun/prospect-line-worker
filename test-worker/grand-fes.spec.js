@@ -56,12 +56,19 @@ it.each(['/apply?activity=grand-fes-2027','/apply?liff.state=%2F%3Factivity%3Dgr
     expect(page).not.toContain('__ACTIVITY_LIFF_ID__');
   });
 
-it.each(['/apply?activity=grand-fes-2027&rehearsal=test','/apply?liff.state=%2F%3Factivity%3Dgrand-fes-2027%26rehearsal%3Dtest'])(
-  '実機テストURLと一次リダイレクトでLINEのCDNを待たずにフォームを起動する %s',async path=>{
-    const response=await request(path), html=await response.text();
-    expect(response.headers.get('cache-control')).toBe('no-store');
+it.each([false,true])(
+  '実機テストの署名を配信前に検査し、直接・一次リダイレクトからSDKを待たずに表示する %s',async wrapped=>{
+    const invite='a7'.repeat(24);
+    const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(invite));
+    const hash=Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
+    const query='activity=grand-fes-2027&rehearsal='+invite;
+    const path=wrapped?'liff.state='+encodeURIComponent('/?'+query):query;
+    const url=origin+'/apply?'+path;
+    expect((await worker.fetch(new Request(url),{...env,GRAND_FES_REHEARSAL_INVITE_HASH:''},{})).status).toBe(403);
+    const response=await worker.fetch(new Request(url),{...env,GRAND_FES_REHEARSAL_INVITE_HASH:hash},{}),html=await response.text();
+    expect(response.headers.get('cache-control')).toContain('no-cache');
     expect(html).not.toContain('<script defer src="https://static.line-scdn.net/liff');
-    expect(html).toContain('showRehearsalEntry()');
+    expect(html).toContain('"test":true');
     expect(html).not.toContain('__ACTIVITY_LIFF_ID__');
   });
 
@@ -91,7 +98,7 @@ it('台帳の照会・送信でトークンの本人だけを転送する', asyn
   expect(calls.map(c=>c.source)).toEqual(['grand_fes_form','grand_fes_submit','grand_fes_receipt']);
 });
 
-it('実機テストの台数は同時100件を1回にまとめ、期限切れ後は再照会する',async()=>{
+it('大会の台数は同時300件を1回にまとめ、期限切れ後は再照会する',async()=>{
   const records=new Map(),instance={env,ctx:{storage:{get:async k=>records.get(k),put:async(k,v)=>records.set(k,v)}}};
   const read=recent=>AvailabilitySnapshot.prototype.getRehearsalParking.call(instance,recent);
   let release;const gate=new Promise(r=>{release=r;});
@@ -100,7 +107,7 @@ it('実機テストの台数は同時100件を1回にまとめ、期限切れ後
     await gate;
     return Response.json({ok:true,checkedAt:Date.now(),parkingAvailability:{state:'full',remaining:0,capacity:180},history:['private']});
   });
-  const batch=Promise.all(Array.from({length:100},()=>read(false)));release();
+  const batch=Promise.all(Array.from({length:300},()=>read(false)));release();
   const result=await batch;expect(origin).toHaveBeenCalledTimes(1);
   expect(result[0]).not.toHaveProperty('history');
   await read(false);expect(origin).toHaveBeenCalledTimes(1);
@@ -109,6 +116,21 @@ it('実機テストの台数は同時100件を1回にまとめ、期限切れ後
   await read(false);expect(origin).toHaveBeenCalledTimes(2);
   instance.rehearsalParking={...result[0],checkedAt:Date.now()-25*60*60*1000};
   await read(true);expect(origin).toHaveBeenCalledTimes(3);
+});
+
+it('失敗した直後の300件は再集計せず、時刻付きの前回値または未取得を返す',async()=>{
+  let now=Date.now();vi.spyOn(Date,'now').mockImplementation(()=>now);
+  const records=new Map(),instance={env,ctx:{storage:{get:async k=>records.get(k),put:async(k,v)=>records.set(k,v)}}};
+  const run=()=>AvailabilitySnapshot.prototype.getRehearsalParking.call(instance,false,false);
+  const origin=vi.spyOn(globalThis,'fetch').mockImplementation(async(_,opts)=>{
+    expect(JSON.parse(opts.body).source).toBe('grand_fes_parking');throw new Error('offline');
+  });
+  expect(await run()).toBe(null);
+  await Promise.all(Array.from({length:300},run));expect(origin).toHaveBeenCalledTimes(1);
+  now+=5010;
+  instance.rehearsalParking={checkedAt:now-60000,parkingAvailability:{state:'full',remaining:0,capacity:180}};
+  expect((await run()).stale).toBe(true);
+  await Promise.all(Array.from({length:300},run));expect(origin).toHaveBeenCalledTimes(2);
 });
 
 it('本人確認失敗時は台帳へ転送せず、旧GASの応答を受付成功にしない',async()=>{

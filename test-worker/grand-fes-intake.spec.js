@@ -1,0 +1,153 @@
+import {exports} from 'cloudflare:workers';
+import {reset,runInDurableObject,runDurableObjectAlarm} from 'cloudflare:test';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {contracts} from '../fixtures/grand-fes-order-contract.mjs';
+
+const at=Date.parse('2026-12-20T12:00:00+09:00');
+const id=n=>'U'+n.toString(16).padStart(32,'0');
+const code=n=>n.toString(16).padStart(32,'0');
+const stub=()=>exports.GrandFesIntake.getByName('grand-fes-2027:live');
+const order=n=>({code:code(n),order:{...contracts()[0].input,phone:'09012345678'},additional:false});
+let origin,onBatch,lastNumber,owners;
+function confirmed(entries,from=0) {
+  return {ok:true,lastNumber:from+entries.length,results:entries.map((entry,i)=>({
+    code:entry.code,state:'confirmed',id:'GF27-'+String(from+i+1).padStart(3,'0'),route:''})),receipts:[]};
+}
+beforeEach(()=>{
+  lastNumber=0;owners=[];onBatch=entries=>Response.json(confirmed(entries,lastNumber));
+  origin=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
+    expect(new URL(url).hostname).toBe('gas.invalid');
+    const payload=JSON.parse(init.body);
+    if(payload.source==='grand_fes_intake_seed')return Response.json({ok:true,lastNumber,owners});
+    expect(payload.source).toBe('grand_fes_confirm_batch');
+    return onBatch(payload.entries);
+  });
+});
+afterEach(async()=>{vi.restoreAllMocks();await reset();});
+
+it('acceptance and its alarm commit together; a lost response can replay the same request',async()=>{
+  const s=stub(),body=order(1);
+  await runInDurableObject(s,async(instance,state)=>{
+    if(instance.ensureSeed)await instance.ensureSeed(false);
+    const original=state.storage.transaction.bind(state.storage);
+    const txn=vi.spyOn(state.storage,'transaction').mockImplementation(fn=>original(t=>{
+      t.setAlarm=async()=>{throw Error('alarm unavailable');};return fn(t);
+    }));
+    await expect(instance.accept(id(1),body,false,at)).rejects.toThrow('alarm unavailable');
+    txn.mockRestore();
+    expect(await state.storage.get('order:'+body.code)).toBeUndefined();
+  });
+  const one=await s.accept(id(1),body,false,at);
+  const duplicate=await s.accept(id(1),body,false,at+1);
+  expect(duplicate).toEqual(one);
+  expect((await s.state(id(2),body.code)).state).toBe('missing');
+  const edited={...body,order:{...body.order,parking:false}};
+  await runInDurableObject(s,async instance=>{
+    await expect(instance.accept(id(2),body,false,at+2)).rejects.toThrow('fes_input');
+    await expect(instance.accept(id(1),edited,false,at+3)).rejects.toThrow('fes_input');
+    await expect(instance.accept(id(1),{...body,code:code(2),additional:true},false,at+4)).rejects.toThrow('fes_child_registered');
+  });
+  expect((await s.health()).pending).toBe(1);
+  await runDurableObjectAlarm(s);
+  expect((await s.state(id(1),body.code)).state).toBe('confirmed');
+  await runInDurableObject(s,async(_,state)=>{
+    expect(JSON.stringify(await state.storage.get('order:'+body.code))).not.toContain('09012345678');
+  });
+});
+
+it('with an older GAS, a missing result or a lost committed response, accepted orders survive and retry in order',async()=>{
+  const s=stub();
+  await s.accept(id(1),order(1),false,at);
+  await s.accept(id(2),order(2),false,at+1);
+  const saved=new Map();
+  const batches=[];
+  onBatch=entries=>{
+    batches.push(entries.map(e=>e.code));
+    if(batches.length===1)return Response.json({ok:true,receipts:[]}); // legacy v60 response
+    for(const e of entries)if(!saved.has(e.code))saved.set(e.code,'GF27-'+String(saved.size+1).padStart(3,'0'));
+    if(batches.length===2)return Response.json({ok:true,lastNumber:2,results:[],receipts:[]});
+    if(batches.length===3)throw new TypeError('disconnect after write');
+    return Response.json(confirmed(entries));
+  };
+  for(let i=0;i<3;i++){
+    await runDurableObjectAlarm(s);
+    expect((await s.health()).pending).toBe(2);
+  }
+  await runDurableObjectAlarm(s);
+  expect((await s.health()).pending).toBe(0);
+  expect(saved.size).toBe(2);
+  expect(batches).toEqual(Array(4).fill([code(1),code(2)]));
+});
+
+it('preserves new accepts that arrive during a slow ledger write',async()=>{
+  const s=stub();
+  await s.accept(id(1),order(1),false,at);
+  await runInDurableObject(s,async instance=>{
+    const started=Promise.withResolvers(),gate=Promise.withResolvers();
+    onBatch=async entries=>{started.resolve();await gate.promise;return Response.json(confirmed(entries));};
+    const alarm=instance.alarm();
+    await started.promise;
+    await instance.accept(id(2),order(2),false,at+10);
+    gate.resolve();await alarm;
+  });
+  expect((await s.health()).pending).toBe(1);
+  onBatch=entries=>Response.json(confirmed(entries,1));
+  await runDurableObjectAlarm(s);
+  expect((await s.state(id(2),code(2))).id).toBe('GF27-002');
+});
+
+it('reads existing ledger numbers before admission and rejects the thousandth number',async()=>{
+  lastNumber=998;
+  const s=stub();
+  expect((await s.accept(id(1),order(1),false,at)).state).toBe('pending');
+  await runInDurableObject(s,async instance=>{
+    await expect(instance.accept(id(2),order(2),false,at+1)).rejects.toThrow('fes_numbers_exhausted');
+  });
+  expect((await s.health()).lastNumber).toBe(998);
+});
+
+it('a family whose validation finishes later retains its arrival position ahead of later arrivals',async()=>{
+  const s=stub();
+  await runInDurableObject(s,async(instance,state)=>{
+    await instance.ensureSeed(false);
+    const started=Promise.withResolvers(),resume=Promise.withResolvers();
+    const digest=instance.digest.bind(instance);
+    const guarded=vi.spyOn(instance,'digest').mockImplementation(async value=>{
+      if(value==='owner:'+id(1)){started.resolve();await resume.promise;}
+      return digest(value);
+    });
+    const first=instance.accept(id(1),order(1),false,at);
+    await started.promise;
+    const second=instance.accept(id(2),order(2),false,at+1);
+    // Let later cryptographic reads finish while the first family's hash is delayed.
+    await new Promise(resolve=>setTimeout(resolve,25));
+    resume.resolve();await Promise.all([first,second]);guarded.mockRestore();
+    const [a,b]=await Promise.all([state.storage.get('order:'+code(1)),state.storage.get('order:'+code(2))]);
+    expect(a.seq).toBeLessThan(b.seq);
+  });
+});
+
+it('a transient error reaches review after two retries; a blocked successor retains its own retry budget',async()=>{
+  const s=stub();
+  await s.accept(id(1),order(1),false,at);
+  await s.accept(id(2),order(2),false,at+1);
+  let fixed=false,firstAttempts=0;
+  onBatch=entries=>{
+    if(fixed||!entries.some(e=>e.code===code(1))){
+      expect(firstAttempts).toBe(3);
+      return Response.json(confirmed(entries,fixed?1:0));
+    }
+    firstAttempts++;
+    return Response.json({ok:true,receipts:[],lastNumber:0,results:entries.map(e=>({
+      code:e.code,state:'retry',reason:e.code===code(1)?'fes_ledger_unavailable':'fes_predecessor'}))});
+  };
+  for(let i=0;i<3;i++)await runDurableObjectAlarm(s);
+  expect((await s.health()).review).toBe(1);
+  if((await s.state(id(2),code(2))).state==='pending')await runDurableObjectAlarm(s);
+  expect((await s.state(id(2),code(2))).state).toBe('confirmed');
+  fixed=true;
+  expect(await s.review('retry',code(1))).toEqual({ok:true});
+  await runDurableObjectAlarm(s);
+  expect((await s.state(id(1),code(1))).state).toBe('confirmed');
+  expect((await s.health()).review).toBe(0);
+});

@@ -4,16 +4,22 @@ import { buildReservationAvailabilitySnapshot_, fetchRehearsalParking_ } from '.
 // Public reservation availability only. No LINE IDs, names, tokens, or secrets are stored here.
 export class AvailabilitySnapshot extends DurableObject {
   // A separately named instance serves the event rehearsal. Concurrent reads share one ledger request.
-  async getRehearsalParking(allowRecent) {
+  async getRehearsalParking(allowRecent,test=true) {
     const prior=this.rehearsalParking || await this.ctx.storage.get('rehearsal-parking');
     const age=prior ? Date.now()-prior.checkedAt : Infinity;
     // The first paint may show a dated last check while a separate request reads the ledger.
+    const retryAfter=this.parkingRetryAfter ?? await this.ctx.storage.get('parking-retry-after') ?? 0;
+    if(retryAfter>Date.now()) return age>=0 && age<=86400000 && prior ? {...prior,stale:true} : null;
     if(age>=0 && age<=(allowRecent ? 24*60*60*1000 : 5000)) return prior;
     if(!this.parkingRefresh) {
-      this.parkingRefresh=fetchRehearsalParking_(this.env).then(async snapshot=>{
+      this.parkingRefresh=fetchRehearsalParking_(this.env,test).then(async snapshot=>{
         await this.ctx.storage.put('rehearsal-parking',snapshot);
         this.rehearsalParking=snapshot;
         return snapshot;
+      }).catch(async()=>{
+        this.parkingRetryAfter=Date.now()+5000;
+        await this.ctx.storage.put('parking-retry-after',this.parkingRetryAfter);
+        return age>=0 && age<=86400000 && prior ? {...prior,stale:true} : null;
       }).finally(()=>{this.parkingRefresh=null;});
     }
     return this.parkingRefresh;
