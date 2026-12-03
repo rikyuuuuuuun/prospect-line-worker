@@ -12,13 +12,13 @@ const input={phone:'09000000000',school:'見本小学校',children:[{name:'見�
 function fixture({resume=false,failConfirm=false,context='utou',query='',form={},receiptResult,init=async()=>{},
     beforeForm,readParking,beforeState,onOrder,onState,at=Date.parse('2026-12-03T12:00:00+09:00'),
     userId='fixture',localStore,tabStore,testMode=true,loggedIn=true,hangInit=false,
-    permission='granted',onChatProof,onVenueChat,onSend}={}) {
+    permission='granted',background=false,onChatProof,onVenueChat,onSend}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027'+(testMode?'&rehearsal=test':'')+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
   const draft=Promise.withResolvers(),delivered=Promise.withResolvers(),calls=[],messages=[],parkingCalls=[],sessions=[];
   let receiptCheck,accepted=false,activeCode,logins=0;
-  const later=[],opened=[];
+  const later=[],opened=[],prepared=[];
   const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,ticketFees:{arena:5000,festival:5000,none:4000},
     ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
   const liff={init,isLoggedIn:()=>loggedIn,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:userId}),
@@ -31,6 +31,10 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
     const action=url.split('/').at(-1);
     if(action==='time')return reply({now:at},200);
     const body=JSON.parse(opts.body);
+    if(action==='prepare-order'){
+      prepared.push(body);
+      return reply(background?{ok:true,code:body.code,until:at+900000}:{ok:true,available:false});
+    }
     if(action==='session'){
       sessions.push(body);return reply({ok:true,identityProof:{payload:'proof',signature:'signature'},expiresAt:at+21600000});
     }
@@ -62,7 +66,7 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
     setTimeout(fn,ms){
       if([2000,4000,8000,15000].includes(ms)){receiptCheck=fn;return 0;}
       if(ms===10000){if(hangInit) return setTimeout(fn,0);return 0;}
-      if(ms===12000) return 0;
+      if(ms===12000 || ms===6000) return 0;
       if(ms===500)return setTimeout(fn,500);
       if(ms>=60000)return 0;
       if(ms===14000 || ms>60000) return 0;
@@ -72,7 +76,7 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
     Option:function(label,value){const o=dom.document.createElement('option');o.textContent=label;o.value=value;return o;}};
   c.window=c;vm.createContext(c);
   vm.runInContext(script.replace('__FES_BOOT__',JSON.stringify({now:at,test:testMode,version:2})),c);
-  return {get,calls,parkingCalls,sessions,messages,opened,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck(),
+  return {get,calls,parkingCalls,sessions,messages,opened,prepared,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck(),
     logins:()=>logins,localStore:c.localStorage,tabStore:c.sessionStorage};
 }
 
@@ -80,6 +84,28 @@ function submitReviewed(f) {
   f.get('confirm').click();
   return f.get('parkingSubmit').onclick();
 }
+test('下書きと駐車場確認では送信せず、最後のボタンで同じ申込番号のLINE合図と受付処理が始まる',async()=>{
+  const f=fixture({background:true});
+  await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
+  f.get('entry').onsubmit({preventDefault(){}});
+  await f.run('replyDraft.ready');
+  const [staged]=f.prepared;
+  const dialog=f.get('parkingDialog');
+  f.get('confirm').click();f.get('parkingBack').click();
+  assert.equal(dialog.open,false);assert.equal(f.messages.length,0);
+  assert.equal(f.calls.some(([a])=>a==='order'),false);
+  f.get('confirm').click();
+  const submission=f.get('parkingSubmit').onclick();
+  assert.equal(f.messages.length,1);
+  assert.ok(f.messages[0][0].text.includes(staged.code));
+  assert.doesNotMatch(f.messages[0][0].text,/見本|09000000000/);
+  f.dom.dispatchEvent(new f.dom.Event('pagehide'));
+  f.draft.resolve({ok:true});await submission;
+  assert.equal(f.calls.find(([a])=>a==='order')[1].code,staged.code);
+  assert.match(f.get('submittedInfo').textContent,/画面を閉じても大丈夫/);
+  f.checkTimer();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(f.messages.length,1);
+});
 test('兄弟を追加しても学校欄はなく、先頭の子を削除しても家族の入力を引き継ぐ',async()=>{
   const f=fixture();await f.run('load()');
   const children=f.get('children');
@@ -530,7 +556,7 @@ async function submitSibling({context='utou',orderState='pending',differentCode=
   assert.deepEqual(Array.from(f.get('parkingDialog').querySelectorAll('button'),b=>b.textContent),['申し込む','前画面に戻る']);
   await f.get('parkingSubmit').onclick();
   assert.equal(f.messages.length,0);
-  assert.match(f.get('submittedInfo').textContent,/お待ちください.*同じリンク/);
+  assert.match(f.get('submittedInfo').textContent,/同じ申込リンク/);
   assert.doesNotMatch(f.get('submitted').textContent,/控えが届|控えを残しました/);
   assert.equal(f.get('checkReceipt').className,'primary');
   assert.equal(f.get('toChat').className,'secondary');

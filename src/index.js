@@ -206,7 +206,7 @@ export default {
     if (request.method === 'GET' && path === 'api/grand-fes/time') {
       return json_({ now: Date.now() }, 200);
     }
-    if (request.method === 'POST' && ['form','submit','confirm','receipt','parking','session','order','state','chat-proof','venue-chat'].some(action => path === 'api/grand-fes/' + action)) {
+    if (request.method === 'POST' && ['form','submit','confirm','receipt','parking','session','order','state','chat-proof','venue-chat','prepare-order'].some(action => path === 'api/grand-fes/' + action)) {
       return handleGrandFes_(request, env, path.split('/').pop(),ctx);
     }
 
@@ -312,12 +312,20 @@ async function handleLineWebhook_(request, env, rawRoute, ctx) {
   }
 }
 
+export async function replyToGrandFesSubmission_(env,body,rows) {
+  const {sendVenueReply}=await import('./grand-fes-line.js');
+  return sendVenueReply(body,rows,env,ROUTES,new Map());
+}
 async function separateFesEvents_(ctx,env,routeKey,body) {
   const envelope=JSON.parse(body);
   if(!Array.isArray(envelope.events)) return body;
   const {grandFesKeyword,validKeywordJob}=await import('./grand-fes-queue.js');
   const other=[],mirrored=[];
   for(const event of envelope.events) {
+    if(event?.message?.text?.startsWith?.('グランドフェス') && event.message.text.includes('申込受付\n照合番号 ')) {
+      const {acceptReplySignal}=await import('./grand-fes-background-reply.js');
+      if(await acceptReplySignal(ctx,routeKey,event)) continue;
+    }
     if(await acceptGrandFesChatProof_(event,routeKey,ctx)) continue;
     const text=event?.message?.text;
     if(event?.type==='message' && event.message.type==='text' && typeof text==='string' &&
@@ -934,6 +942,11 @@ async function handleGrandFes_(request, env, action,ctx) {
     }
     if(action==='session') return json_(await issueFesSession_(env,body.idToken,rehearsal),200);
     const identity = await readFesIdentity_(env,body,rehearsal);
+    if(action==='prepare-order') {
+      if(env.GRAND_FES_INTAKE==='legacy') return json_({ok:true,available:false},200);
+      const {prepareReplyOrder}=await import('./grand-fes-background-reply.js');
+      return json_(await prepareReplyOrder(ctx,identity.sub,rehearsal,body),200);
+    }
     if(action==='chat-proof' || action==='venue-chat') {
       const {receiptChatAction}=await import('./grand-fes-chat-proof.js');
       return json_(await receiptChatAction(action,body,identity.sub,rehearsal,env,ctx,ROUTES,fesGas),200);
