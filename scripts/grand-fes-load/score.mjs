@@ -1,0 +1,104 @@
+const ticket = { arena: 'タオル付き・A アリーナ', festival: 'タオル付き・B フェスティバル', none: 'タオルなし' };
+function p95(samples) {
+  const sorted = samples.toSorted((a,b) => a-b);
+  return sorted.length ? Math.round(sorted[Math.ceil(sorted.length*.95)-1]) : null;
+}
+
+export function report({ settings, people, forms, app, health, started, errors }) {
+  const rows=app.ledger(), all=[...people,...forms], byUid=new Map(all.map(r=>[r.uid,r]));
+  const byId=new Map(rows.map(row=>[row[0],row])), byOwner=new Map(rows.map(row=>[row[2],row]));
+  const staff=app.gas.staff.getSheetByName('参加者一覧').g.slice(1).filter(row=>row?.[0]);
+  const columns=[0,1,2,3,4,8,9,10,11,12,14];
+  const expected=[];
+  let missing=0,wrongParking=0,wrongReceipt=0,extraParking=0,firstWait=false,parkingOvertakes=0;
+  const allocated=rows.filter(r=>r[3]==='確保'), boundary=requestBoundary(allocated,app.entries);
+  const requests=app.entries;
+  for(const row of rows) {
+    const record=byUid.get(row[2]);
+    if (!record) { missing++; continue; }
+    const order=record.order;
+    const team=record.venue ? record.venue[1][0].toUpperCase() : '要確認';
+    order.children.forEach((c,i)=>expected.push([
+      row[0],c.name,c.kana,c.gradeDetail ? c.grade+'（'+c.gradeDetail+'）' : c.grade,team,ticket[c.ticket],
+      i ? '' : order.extra.arena,i ? '' : order.extra.festival,i ? '' : row[3],order.phone,c.gender,
+    ]));
+    if (row[3] === 'キャンセル待ち') firstWait=true;
+    if (row[3] === '確保' && firstWait) parkingOvertakes++;
+    if (row[3] === '確保' && allocated.indexOf(row)>=180 &&
+        !(Number.isFinite(requests.get(row[2])?.arrivedAt) && requests.get(row[2]).arrivedAt<=boundary)) extraParking++;
+  }
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const staffErrors=Math.abs(staff.length-expected.length)+expected.slice(0,staff.length)
+    .filter((item,i)=>!same(item,columns.map(c=>staff[i][c]))).length;
+  let wrongOwnerVenue=0;
+  for(const event of app.events.values()) {
+    if (!event.replyAt) continue;
+    const parents=byUid.get(event.uid);
+    const ids=[...event.text.matchAll(/受付番号　(GF27-\d{3})/g)].map(m=>m[1]);
+    if (!parents?.venue || event.route!==parents.venue[1] || ids.length!==1 || byId.get(ids[0])?.[2]!==event.uid ||
+        !parents.order.children.every(c=>event.text.includes(c.name))) wrongOwnerVenue++;
+  }
+  const auto=people.filter(p=>p.official), keywords=people.filter(p=>p.keyword?.length);
+  for (const p of people) {
+    if ((p.visible && p.visible.id!==byOwner.get(p.uid)?.[0]) || (p.autoId && p.autoId!==byOwner.get(p.uid)?.[0])) wrongReceipt++;
+    if (p.visible && p.visible.parking!==byOwner.get(p.uid)?.[3]) wrongParking++;
+  }
+  const writtenAfter=(key)=>all.filter(r=>r[key] && app.written.has(r.uid)).map(r=>app.written.get(r.uid)-r[key]);
+  const elapsed=writtenAfter('clicked');
+  const stats={
+    submitted:people.filter(p=>p.accepted).length, lineRows:rows.filter(r=>r[11]!=='google-form').length,
+    formRows:rows.filter(r=>r[11]==='google-form').length, totalRows:rows.length,
+    missing:missing+all.filter(p=>!byOwner.has(p.uid)).length, duplicateHouseholds:rows.length-byOwner.size,
+    duplicateIds:rows.length-byId.size, sequenceErrors:rows.filter((r,i)=>r[0]!=='GF27-'+String(i+1).padStart(3,'0')).length,
+    overtakes:rows.filter((r,i)=>i && +rows[i-1][1]>=+r[1]).length,
+    parking:rows.filter(r=>r[3]==='確保').length, waiting:rows.filter(r=>r[3]==='キャンセル待ち').length,
+    extraUnjustifiedParking:extraParking, parkingOvertakes,
+    rowsP95msFromClick:p95(elapsed), rowsP95msFromResponse:p95(writtenAfter('accepted')),
+    staffRows:staff.length, expectedStaffRows:expected.length, staffErrors,
+    official:auto.length, autoReplies:auto.filter(p=>p.event?.replyAt).length, keywords:keywords.length,
+    firstKeywordReplies:keywords.filter(p=>p.keyword[0]?.replyAt).length,
+    keywordReplies:keywords.filter(p=>p.keyword.some(e=>e.replyAt)).length,
+    autoIds:people.filter(p=>p.autoId).length, visibleDetails:people.filter(p=>p.visible).length,
+    wrongReceipt, wrongParking, wrongOwnerVenue, wrongLineChannel:app.stats.invalidVenueAttempts,
+    duplicateReplies:app.stats.duplicateReplies, paid:app.stats.paid,
+    parentMessageErrors:people.filter(p=>!p.messages || p.messages.length!==1 || p.messages[0]!=='グランドフェスに申し込みました').length,
+    review:health.live.review, pending:health.live.pending, timeSeconds:Math.round((Date.now()-started)/1000),
+    calls:app.stats.gasCalls, gasPeak:app.stats.peak, gasCeilingExceeded:app.stats.exceeded,
+    linkReadFailures:app.stats.memberFailures, blockedUnknownDestinations:app.stats.blocked,
+    sizes:[...new Set(app.stats.receivedBatches.map(b=>b.size))].sort((a,b)=>a-b),
+    rejectionSizes:app.stats.receivedBatches.filter(b=>!b.ok).map(b=>[b.size,b.message]),
+    failedClients:people.filter(p=>p.error).map(p=>p.error), backgroundErrors:errors, endpointErrors:app.stats.apiErrors,
+  };
+  const mixed=people.length+forms.length;
+  const checks={
+    familiesAccepted: stats.submitted===people.length, counts:stats.lineRows===people.length && stats.formRows===forms.length,
+    noMissing:stats.missing===0, unique:stats.duplicateHouseholds===0 && stats.duplicateIds===0,
+    fifo:stats.overtakes===0 && stats.sequenceErrors===0,
+    parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,185) && !extraParking && !parkingOvertakes,
+    staff:!stats.staffErrors, receipts:!stats.wrongReceipt && !stats.wrongParking && !wrongOwnerVenue && !stats.wrongLineChannel,
+    freeAndUnique:!stats.paid && !stats.duplicateReplies,
+    noReview:stats.review===0 && stats.pending===0,
+    fixtures:app.stats.formFailures===0 && stats.blockedUnknownDestinations===0 && !errors.length,
+  };
+  if (settings.profile!=='compat') checks.parentOneLine=stats.parentMessageErrors===0;
+  if(settings.linkOutage) checks.outageInjected=stats.linkReadFailures>0;
+  if (!settings.outage && !settings.linkOutage) {
+    if (settings.profile==='compat') {
+      checks.receiptsRemainOperational=stats.autoReplies>0 && stats.keywordReplies>0 && stats.visibleDetails===people.length;
+    } else {
+      checks.ledgerP95=elapsed.length===mixed && stats.rowsP95msFromClick<=60000;
+      if(settings.latency<=4000){
+        checks.automaticReplies=stats.autoReplies>=Math.ceil(.95*auto.length);
+        checks.automaticIds=stats.autoIds===people.length;
+        checks.firstKeyword=stats.keywords>=people.length-auto.length && stats.firstKeywordReplies>=Math.ceil(.9*stats.keywords);
+      }
+    }
+  }
+  const failed=Object.keys(checks).filter(k=>!checks[k]);
+  return {passed:!failed.length,failed,settings,stats,checks,health};
+}
+
+function requestBoundary(allocated,entries) {
+  const lastNormal=allocated[179];
+  return lastNormal ? entries.get(lastNormal[2])?.acceptedAt : undefined;
+}

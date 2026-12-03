@@ -1,0 +1,177 @@
+// Run one scenario. See README.md for a complete matrix and fixture placement.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { gas as gasDir } from './paths.mjs';
+import { fixture, fixtureKey, hex, randomSource, sleep, user } from './runtime.mjs';
+import { report } from './score.mjs';
+
+const args = Object.fromEntries(process.argv.slice(2).map(arg => arg.split('=')));
+const settings = {
+  households: Number(args.n || 300), latency: Number(args.gas || 4000), maxCalls: 30,
+  mode: args.mode || 'wave', outage: Number(args.outage || 0), linkOutage: Number(args.linkOutage || 0),
+  profile: args.profile || 'release', page: args.page || 'fixed', forms: 6,
+};
+if (!Number.isInteger(settings.households) || settings.households < 2 || settings.households > 400 ||
+    !['cliff','wave'].includes(settings.mode) || !['fixed','baseline'].includes(settings.page) ||
+    !['release','compat','baseline'].includes(settings.profile)) throw Error('Invalid scenario');
+const { households, mode } = settings;
+const app = await fixture(settings);
+const active = new Set(), errors = [];
+function background(job) {
+  const task = job.catch(e => errors.push(e.message)).finally(() => active.delete(task));
+  active.add(task);
+}
+const waitUntil = async (predicate, until, interval = 500) => {
+  while (!predicate() && Date.now() < until) await sleep(Math.min(interval, Math.max(1, until - Date.now())));
+  return Boolean(predicate());
+};
+const official = n => (n * 37) % 100 < 70;
+const random = randomSource();
+const venueFile = new URL('apps/line-intake-gateway/src/GrandFesVenueLinks.gs', gasDir);
+const venues = [...readFileSync(venueFile, 'utf8').matchAll(/'([a-f0-9]{16})':'([a-e][/][a-z0-9-]+)'/g)].map(m => m.slice(1));
+if (!venues.length) throw Error('No venue links in GAS fixture');
+const headers = { authorization: 'Bearer ' + fixtureKey };
+const prepared = await app.call('/internal/grand-fes/prepare', { test: false }, headers);
+if (prepared.status !== 200) throw Error('Cannot initialize fixture');
+const grades = ['年少','年中','年長','小学1年生','小学4年生','小学6年生','中学2年生','その他'];
+function family(n) {
+  const count = 1 + (n % 7 === 0 ? 3 : n % 3 === 0 ? 1 : 0);
+  const children = Array.from({ length: count }, (_, i) => {
+    const grade = grades[(n + i) % grades.length];
+    return { name: '架空' + n + '番' + i, kana: 'カクウ', grade,
+      ...(grade === 'その他' ? { gradeDetail: '2歳' } : {}), gender: ['男','女','その他'][(n+i)%3],
+      ticket: ['arena','festival','none'][(n+i)%3] };
+  });
+  return { school: '', phone: '090' + String(10000000 + n), parking: true, extra: { arena: n%4, festival: n%3 }, children };
+}
+
+async function lookup(record, manual = false) {
+  const { base, code } = record;
+  const state = await app.client('state', { ...base, code });
+  if (state.state !== 'confirmed') return false;
+  if (!manual && settings.page === 'fixed') {
+    record.autoId = state.id;
+    if (!record.autoIdAt) record.autoIdAt = Date.now();
+    await sleep(random() * 30000);
+  }
+  const result = await app.client('receipt', { ...base, code, includeHistory: true, separateParking: true });
+  if (!result.receipt?.id) throw Error('Missing receipt details');
+  if (!manual && settings.page === 'baseline') {
+    record.autoId = result.receipt.id;
+    record.autoIdAt = Date.now();
+  }
+  record.visible = result.receipt;
+  return true;
+}
+
+async function recover(record) {
+  const id = record.visible.id, route = record.venue[1];
+  let word;
+  try { word = (await app.client('venue-chat', { ...record.base, receiptId: id })).keyword; }
+  catch { word = 'グランドフェス控え ' + id; } // Text the real page displays on button failure.
+  record.keyword = [];
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await sleep(3000 + random() * 5000);
+    const event = await app.webhook(route, record.uid, word, 'keyword');
+    record.keyword.push(event);
+    if (await waitUntil(() => event.replyAt, event.at + 60000)) return;
+  }
+}
+
+let releaseGate;
+const gate = new Promise(resolve => { releaseGate = resolve; });
+let atGate = 0;
+async function household(record) {
+  const { n, uid, order, venue, code } = record;
+  if (mode === 'wave' && n > households * .6) await sleep(random() * 60000);
+  const session = await app.client('session', { idToken: 'tok-' + n });
+  const base = { user: uid, identityProof: session.identityProof };
+  record.base = base;
+  await app.client('state', base);
+  background(app.client('parking', { allowRecent: true }).then(s => {
+    if (s.refreshNeeded) return app.client('parking', { allowRecent: false });
+  }));
+  if (mode === 'wave') await sleep(20000 + random() * 50000);
+  const payload = { ...base, code, order, additional: false, venueLink: venue[0] };
+  // A forwarded venue URL still identifies its venue. A post in a family chat produces no OA webhook.
+  const prepare = await app.client('prepare-order', { ...payload, editor: hex('browser-' + n), revision: 1 });
+  if (prepare.code !== code) throw Error('Draft code mismatch');
+  if (mode === 'cliff') {
+    atGate++;
+    if (atGate === households) releaseGate();
+    await gate;
+  }
+  record.clicked = Date.now();
+  const messages = await app.page.messages(code);
+  record.messages = messages;
+  if (record.official && messages.length) background((async () => {
+    await sleep(250 + random() * 700);
+    record.event = await app.webhook(venue[1], uid, messages[0], 'automatic');
+  })());
+  const outcome = await app.client('order', payload);
+  record.accepted = Date.now();
+  record.at = outcome.at;
+  if (n % 11 === 0) background(app.client('order', payload).then(result => {
+    if (result.code !== code) throw Error('Retry returned a different code');
+  }));
+  let i = 0;
+  while (Date.now() - record.accepted < 600000) {
+    if (i >= app.page.grace.length && settings.page === 'baseline') break;
+    const delay = app.page.grace[i++] ?? 30000;
+    if (Date.now() + delay > record.accepted + 600000) break;
+    await sleep(delay);
+    try { if (await lookup(record)) break; } catch { /* the actual page schedules another attempt */ }
+  }
+  for (let i = 0; !record.visible && i < 6; i++) {
+    await sleep(10000 + random() * 30000);
+    try { await lookup(record, true); } catch { /* a household tries the manual status button again */ }
+  }
+  if (!record.visible) return;
+  if (record.official) {
+    await waitUntil(() => record.event?.replyAt, record.clicked + 70000);
+    if (record.event?.replyAt) return;
+  }
+  await recover(record);
+}
+
+const people = Array.from({ length: households }, (_, i) => {
+  const n = i+1;
+  return { n, uid: user(n), code: hex('order-' + n), order: family(n), venue: venues[n % venues.length], official: official(n) };
+});
+const forms = Array.from({ length: settings.forms }, (_, i) => ({
+  uid: 'FORM-' + hex('form-' + i).slice(0,24),
+  order: { school: '', phone: '080' + String(11112220+i), parking: true, extra: { arena: 0, festival: 0 },
+    children: [{ name: 'フォーム' + i, kana: 'フォーム', school: '', grade: '年少', gender: '女', ticket: 'none' }] },
+}));
+const started = Date.now();
+app.start();
+const stall = setTimeout(releaseGate, 30000);
+const sync = setInterval(() => {try {app.gas.ctx.syncGrandFesStaffLedger();} catch (e) {errors.push(e.message);}}, 60000);
+try {
+  console.error('Running isolated scenario', JSON.stringify(settings));
+  await Promise.all([
+    ...people.map(p => household(p).catch(e => { p.error = e.message; })),
+    ...forms.map(async (form, i) => {
+      if (mode === 'cliff') { await gate; await sleep(i*200); } else await sleep(15000+i*9000);
+      form.clicked = Date.now();
+      const result = await app.call('/internal/grand-fes/form-order', {user:form.uid,order:form.order,at:form.clicked}, headers);
+      if (result.status !== 200 || !result.value.ok) app.stats.formFailures++;
+    }),
+  ]);
+  await Promise.all([...active]);
+  let health;
+  for (let attempt=0;attempt<180;attempt++) {
+    health=await app.health();
+    if (!health.live.pending && !health.live.delivery && !(health.live.markBacklog || health.live.marksPending)) break;
+    await sleep(1000);
+  }
+  app.gas.ctx.syncGrandFesStaffLedger();
+  const output = report({settings,people,forms,app,health,started,errors});
+  const json=JSON.stringify(output,null,2)+'\n';
+  if (args.output) writeFileSync(args.output,json,'utf8');
+  else process.stdout.write(json);
+  console.error('Scenario complete', output.passed ? 'PASS' : 'FAIL', JSON.stringify(output.failed));
+  if (!output.passed) process.exitCode=1;
+} finally {
+  clearInterval(sync); clearTimeout(stall);
+  await app.dispose();
+}
