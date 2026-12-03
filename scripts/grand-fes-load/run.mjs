@@ -3,16 +3,22 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gas as gasDir } from './paths.mjs';
 import { fixture, fixtureKey, hex, randomSource, sleep, user } from './runtime.mjs';
 import { report } from './score.mjs';
+import { localDevice } from './browser.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).map(arg => arg.split('=')));
 const settings = {
-  households: Number(args.n || 300), latency: Number(args.gas || 4000), fixedLatency: args.fixed==='1', maxCalls: 30,
+  households: Number(args.n || 300), latency: Number(args.gas || 4000), fixedLatency: args.fixed==='1', maxCalls: Number(args.limit || 30),
+  seed:Number(args.seed ?? 12345),reopen:Number(args.reopen || 0),officialPercent:Number(args.off ?? 70),
+  receiptFormat:args.receipt || 'current',
   mode: args.mode || 'wave', outage: Number(args.outage || 0), linkOutage: Number(args.linkOutage || 0),
   profile: args.profile || 'release', page: args.page || 'fixed', forms: 6,
 };
 if (!Number.isInteger(settings.households) || settings.households < 2 || settings.households > 400 ||
     !['cliff','wave'].includes(settings.mode) || !['fixed','baseline'].includes(settings.page) ||
-    !['release','compat','baseline','ledger'].includes(settings.profile)) throw Error('Invalid scenario');
+    !['release','compat','baseline','ledger'].includes(settings.profile) || !Number.isSafeInteger(settings.seed) ||
+    ![settings.reopen,settings.officialPercent].every(n=>Number.isInteger(n)&&n>=0&&n<=100) ||
+    !Number.isInteger(settings.maxCalls) || settings.maxCalls<1 || settings.maxCalls>30 ||
+    !['current','v61'].includes(settings.receiptFormat)) throw Error('Invalid scenario');
 const { households, mode } = settings;
 const app = await fixture(settings);
 const active = new Set(), errors = [];
@@ -24,8 +30,8 @@ const waitUntil = async (predicate, until, interval = 500) => {
   while (!predicate() && Date.now() < until) await sleep(Math.min(interval, Math.max(1, until - Date.now())));
   return Boolean(predicate());
 };
-const official = n => (n * 37) % 100 < 70;
-const random = randomSource();
+const official = n => (n * 37) % 100 < settings.officialPercent;
+const random = randomSource(settings.seed);
 const venueFile = new URL('apps/line-intake-gateway/src/GrandFesVenueLinks.gs', gasDir);
 const venues = [...readFileSync(venueFile, 'utf8').matchAll(/'([a-f0-9]{16})':'([a-e][/][a-z0-9-]+)'/g)].map(m => m.slice(1));
 if (!venues.length) throw Error('No venue links in GAS fixture');
@@ -81,7 +87,7 @@ let releaseGate;
 const gate = new Promise(resolve => { releaseGate = resolve; });
 let atGate = 0;
 async function household(record) {
-  const { n, uid, order, venue, code } = record;
+  const { n, uid, order, venue } = record;
   if (mode === 'wave' && n > households * .6) await sleep(random() * 60000);
   const session = await app.client('session', { idToken: 'tok-' + n });
   const base = { user: uid, identityProof: session.identityProof };
@@ -91,27 +97,45 @@ async function household(record) {
     if (s.refreshNeeded) return app.client('parking', { allowRecent: false });
   }));
   if (mode === 'wave') await sleep(20000 + random() * 50000);
-  const payload = { ...base, code, order, additional: false, venueLink: venue[0] };
-  // A forwarded venue URL still identifies its venue. A post in a family chat produces no OA webhook.
-  let staged=false;
-  try {
-    const prepare=await app.client('prepare-order', { ...payload, editor: hex('browser-' + n), revision: 1 });
-    staged=prepare.code===code;
-  } catch { /* An unavailable draft never blocks the actual HTTP application. */ }
+  const device=localDevice();
+  record.messages=[];record.discards=0;
+  const open=()=>app.page.openTab({
+    uid,venueLink:venue[0],device,
+    request:async(action,data)=>{
+      const result=await app.client(action,{...data,...base});
+      if(action==='prepare-order' && data.discard) record.discards++;
+      return result;
+    },
+    onPost:list=>{
+      record.messages.push(...list.map(m=>m.text));
+      // A family chat produces no official account webhook.
+      if(record.official && list.length) background((async()=>{
+        await sleep(250+random()*700);
+        record.event=await app.webhook(venue[1],uid,list[0].text,'automatic');
+      })());
+    },
+    onOrder:async data=>{
+      // A slow HTTP request can reach the Worker after its associated LINE signal.
+      if(record.reopened) await sleep(1100);
+      record.orderDispatchedAt=Date.now();record.code=data.code;
+      return app.client('order',{...base,...data});
+    },
+  });
+  record.reopened=(n*53)%100<settings.reopen;
+  if(record.reopened) {
+    record.previousCode=await open().review(order);
+    await sleep(3000);
+  }
+  const tab=open(),preparedCode=await tab.review(order);
+  record.staged=Boolean(preparedCode);
   if (mode === 'cliff') {
     atGate++;
     if (atGate === households) releaseGate();
     await gate;
   }
   record.clicked = Date.now();
-  const messages = staged ? await app.page.messages(code) : [];
-  record.staged=staged;
-  record.messages = messages;
-  if (record.official && messages.length) background((async () => {
-    await sleep(250 + random() * 700);
-    record.event = await app.webhook(venue[1], uid, messages[0], 'automatic');
-  })());
-  const outcome = await app.client('order', payload);
+  const outcome=await tab.submit();
+  const code=record.code,payload={...base,code,order,additional:false,venueLink:venue[0]};
   record.accepted = Date.now();
   record.at = outcome.at;
   if (n % 11 === 0) background(app.client('order', payload).then(result => {

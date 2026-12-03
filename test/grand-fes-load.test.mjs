@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { pageContract } from '../scripts/grand-fes-load/browser.mjs';
-import { report } from '../scripts/grand-fes-load/score.mjs';
+import { localDevice, pageContract } from '../scripts/grand-fes-load/browser.mjs';
+import { report, scoreParking } from '../scripts/grand-fes-load/score.mjs';
 
 test('load clients use the actual page message exactly once, for live and staff', async () => {
   const html=await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8');
@@ -27,4 +27,42 @@ test('an empty ledger cannot pass its load scenario', () => {
   for (const criterion of ['counts','noMissing','ledgerP95','automaticReplies','automaticIds','parentOneLine']) {
     assert.ok(result.failed.includes(criterion),criterion);
   }
+});
+
+test('parking checks the real arrival boundary and each overtaking pair', () => {
+  const rows=Array.from({length:180},(_,i)=>['','',String(i),'確保']);
+  const entries=new Map(rows.map((row,i)=>[row[2],{arrivedAt:i,acceptedAt:i+1}]));
+  rows.push(['','','wait','キャンセル待ち'],['','','form','確保']);
+  entries.set('wait',{arrivedAt:181,acceptedAt:181});
+  entries.set('form',{arrivedAt:180,acceptedAt:185});
+  assert.deepEqual(scoreParking(rows,entries),{parkingOvertakes:0,extraUnjustifiedParking:0,missingParkingTimes:0});
+  entries.set('form',{arrivedAt:182,acceptedAt:185});
+  assert.deepEqual(scoreParking(rows,entries),{parkingOvertakes:1,extraUnjustifiedParking:1,missingParkingTimes:0});
+  entries.set('form',{arrivedAt:181,acceptedAt:185});
+  assert.equal(scoreParking(rows,entries).parkingOvertakes,0,'equal millisecond arrivals do not overtake');
+});
+
+test('the load driver reopens the actual page, discards the first editor, then sends only the new order', async()=>{
+  const page=pageContract(await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8'));
+  const preparation=[],orders=[],messages=[],device=localDevice();
+  const open=()=>page.openTab({
+    uid:'U'+'1'.repeat(32),venueLink:'bdbbe49665b70c98',device,
+    request:async(path,data)=>{preparation.push({...data,path});return {ok:true,code:data.code,until:Date.now()+900000};},
+    onOrder:async data=>{orders.push(data.code);return {ok:true,state:'pending',code:data.code};},
+    onPost:list=>messages.push(...list.map(m=>m.text)),
+  });
+  const old=open(),order={fixture:1};
+  const first=await old.review(order);
+  const current=open(),second=await current.review(order);
+  assert.ok(first && second && first!==second);
+  assert.equal(preparation.length,3);
+  assert.equal(preparation[1].editor,preparation[0].editor);
+  assert.equal(preparation[1].revision,preparation[0].revision+1);
+  assert.equal(preparation[1].discard,true);
+  assert.notEqual(preparation[2].editor,preparation[0].editor);
+  await old.submit();
+  assert.deepEqual(messages,[]);
+  await current.submit();
+  assert.deepEqual(messages,['グランドフェスに申し込みました']);
+  assert.deepEqual(orders,[first,second]);
 });

@@ -9,9 +9,8 @@ export function report({ settings, people, forms, app, health, started, errors }
   const byId=new Map(rows.map(row=>[row[0],row])), byOwner=new Map(rows.map(row=>[row[2],row]));
   const staff=app.gas.staff.getSheetByName('参加者一覧').g.slice(1).filter(row=>row?.[0]);
   const expected=[];
-  let missing=0,wrongParking=0,wrongReceipt=0,extraParking=0,firstWait=false,parkingOvertakes=0;
-  const allocated=rows.filter(r=>r[3]==='確保'), boundary=requestBoundary(allocated,app.entries);
-  const requests=app.entries;
+  let missing=0,wrongParking=0,wrongReceipt=0;
+  const parking=scoreParking(rows,app.entries);
   for(const row of rows) {
     const record=byUid.get(row[2]);
     if (!record) { missing++; continue; }
@@ -23,10 +22,6 @@ export function report({ settings, people, forms, app, health, started, errors }
       record.venue ? '会場別URL' : '要確認',c.school||order.school||'',ticket[c.ticket],
       i ? '' : order.extra.arena,i ? '' : order.extra.festival,i ? '' : row[3],order.phone,row[1],c.gender,
     ]));
-    if (row[3] === 'キャンセル待ち') firstWait=true;
-    if (row[3] === '確保' && firstWait) parkingOvertakes++;
-    if (row[3] === '確保' && allocated.indexOf(row)>=180 &&
-        !(Number.isFinite(requests.get(row[2])?.arrivedAt) && requests.get(row[2]).arrivedAt<=boundary)) extraParking++;
   }
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const staffErrors=Math.abs(staff.length-expected.length)+expected.slice(0,staff.length)
@@ -40,6 +35,7 @@ export function report({ settings, people, forms, app, health, started, errors }
         !parents.order.children.every(c=>event.text.includes(c.name))) wrongOwnerVenue++;
   }
   const auto=people.filter(p=>p.official), keywords=people.filter(p=>!p.official || !p.event?.replyAt);
+  const reopened=people.filter(p=>p.reopened);
   for (const p of people) {
     if ((p.visible && p.visible.id!==byOwner.get(p.uid)?.[0]) || (p.autoId && p.autoId!==byOwner.get(p.uid)?.[0])) wrongReceipt++;
     if (p.visible && p.visible.parking!==byOwner.get(p.uid)?.[3]) wrongParking++;
@@ -53,10 +49,13 @@ export function report({ settings, people, forms, app, health, started, errors }
     duplicateIds:rows.length-byId.size, sequenceErrors:rows.filter((r,i)=>r[0]!=='GF27-'+String(i+1).padStart(3,'0')).length,
     overtakes:rows.filter((r,i)=>i && +rows[i-1][1]>=+r[1]).length,
     parking:rows.filter(r=>r[3]==='確保').length, waiting:rows.filter(r=>r[3]==='キャンセル待ち').length,
-    extraUnjustifiedParking:extraParking, parkingOvertakes,
+    ...parking,
     rowsP95msFromClick:p95(elapsed), rowsP95msFromResponse:p95(writtenAfter('accepted')),
     staffRows:staff.length, expectedStaffRows:expected.length, staffErrors,
     official:auto.length, autoReplies:auto.filter(p=>p.event?.replyAt).length, keywords:keywords.length,
+    reopened:reopened.length,reopenPrepared:reopened.filter(p=>p.previousCode && p.staged && p.code!==p.previousCode && p.discards===1).length,
+    reopenedOfficial:reopened.filter(p=>p.official).length,reopenedReplies:reopened.filter(p=>p.event?.replyAt).length,
+    reopenEventsBeforeHttp:reopened.filter(p=>p.event && p.event.at<p.orderDispatchedAt).length,
     firstKeywordReplies:keywords.filter(p=>p.keyword?.[0]?.replyAt).length,
     keywordReplies:keywords.filter(p=>p.keyword?.some(e=>e.replyAt)).length,
     keywordNotDispatched:keywords.filter(p=>!p.keyword?.length).length,
@@ -78,13 +77,16 @@ export function report({ settings, people, forms, app, health, started, errors }
     familiesAccepted: stats.submitted===people.length, counts:stats.lineRows===people.length && stats.formRows===forms.length,
     noMissing:stats.missing===0, unique:stats.duplicateHouseholds===0 && stats.duplicateIds===0,
     fifo:stats.overtakes===0 && stats.sequenceErrors===0,
-    parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,185) && !extraParking && !parkingOvertakes,
+    parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,settings.mode==='wave'?180:185) &&
+      !parking.extraUnjustifiedParking && !parking.parkingOvertakes && !parking.missingParkingTimes,
     staff:!stats.staffErrors, receipts:!stats.wrongReceipt && !stats.wrongParking && !wrongOwnerVenue && !stats.wrongLineChannel,
     freeAndUnique:!stats.paid && !stats.duplicateReplies,
     noReview:stats.review===0 && stats.pending===0,
     fixtures:app.stats.formFailures===0 && stats.blockedUnknownDestinations===0 && !errors.length,
   };
   if (settings.profile!=='compat') checks.parentOneLine=stats.parentMessageErrors===0;
+  if(settings.reopen) checks.reopen=stats.reopened===people.filter(p=>(p.n*53)%100<settings.reopen).length &&
+    stats.reopened>0 && stats.reopenPrepared===stats.reopened && stats.reopenEventsBeforeHttp>0;
   if(settings.linkOutage) checks.outageInjected=stats.linkReadFailures>0;
   if (!settings.outage && !settings.linkOutage) {
     if (settings.profile==='compat') {
@@ -101,10 +103,23 @@ export function report({ settings, people, forms, app, health, started, errors }
     }
   }
   const failed=Object.keys(checks).filter(k=>!checks[k]);
-  return {passed:!failed.length,failed,settings,measuredThrough:settings.profile==='ledger'?'ledger-complete':'clients-complete',versions:app.versions,stats,checks,health};
+  const timeline=rows.map(row=>({
+    id:row[0],source:row[11]==='google-form'?'form':'line',household:byUid.get(row[2])?.n,
+    clickedAt:byUid.get(row[2])?.clicked,arrivedAt:app.entries.get(row[2])?.arrivedAt,
+    acceptedAt:app.entries.get(row[2])?.acceptedAt,writtenAt:app.written.get(row[2]),parking:row[3],
+  }));
+  return {passed:!failed.length,failed,settings,measuredThrough:settings.profile==='ledger'?'ledger-complete':'clients-complete',versions:app.versions,stats,checks,health,timeline};
 }
 
-function requestBoundary(allocated,entries) {
-  const lastNormal=allocated[179];
-  return lastNormal ? entries.get(lastNormal[2])?.acceptedAt : undefined;
+export function scoreParking(rows,entries) {
+  const allocated=rows.filter(r=>r[3]==='確保'),waiters=rows.filter(r=>r[3]==='キャンセル待ち');
+  const boundary=entries.get(allocated[179]?.[2])?.acceptedAt;
+  const timeOf=row=>entries.get(row[2])?.arrivedAt;
+  const waits=waiters.map(timeOf);
+  // A Form may be appended later despite having arrived before the cutoff. Count
+  // true inversions (strictly later arrival, not assigned receipt number or ties).
+  const parkingOvertakes=allocated.reduce((pairs,row)=>pairs+waits.filter(at=>at<timeOf(row)).length,0);
+  const extraUnjustifiedParking=allocated.slice(180).filter(row=>!(timeOf(row)<=boundary)).length;
+  const missingParkingTimes=[...allocated,...waiters].filter(row=>!Number.isSafeInteger(timeOf(row))).length;
+  return {parkingOvertakes,extraUnjustifiedParking,missingParkingTimes};
 }
