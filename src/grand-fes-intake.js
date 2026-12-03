@@ -174,6 +174,15 @@ export class GrandFesIntake extends DurableObject {
   accept(user,input,test,receivedAt) {
     return this.inArrivalOrder(()=>this.saveOrder(user,input,test,receivedAt,false));
   }
+  async submitPublic(user,input,test,at,legacy) {
+    try {
+      return await (legacy ? this.legacyOrder(user,input,test,at) : this.accept(user,input,test,at));
+    } catch(error) {
+      const reasons=['fes_input','fes_phone','fes_gender','fes_kana','fes_duplicate_child','fes_child_registered','fes_numbers_exhausted','fes_closed'];
+      if(reasons.includes(error.message)) return {state:'rejected',reason:error.message};
+      throw Error('fes_unavailable');
+    }
+  }
   async saveOrder(user,input,test,receivedAt,form) {
     const {code,additional=false,venueLink=null}=input;
     if(!/^[a-f0-9]{32}$/.test(code)||typeof additional!=='boolean'||(venueLink!=null && !/^[a-f0-9]{16}$/.test(venueLink))) throw Error('fes_input');

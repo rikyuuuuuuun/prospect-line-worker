@@ -902,10 +902,7 @@ async function handleGrandFes_(request, env, action,ctx) {
           throw error;
         }
       }
-      if(env.GRAND_FES_INTAKE==='legacy') {
-        return json_({ok:true,...await store.legacyOrder(identity.sub,body,rehearsal,receivedAt)},200);
-      }
-      const result=await store.accept(identity.sub,body,rehearsal,receivedAt);
+      const result=await store.submitPublic(identity.sub,body,rehearsal,receivedAt,env.GRAND_FES_INTAKE==='legacy');
       if(result.state==='rejected') throw Error(result.reason);
       return json_({ok:true,...result},200);
     }
