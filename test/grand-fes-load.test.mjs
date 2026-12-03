@@ -40,6 +40,10 @@ test('parking checks the real arrival boundary and each overtaking pair', () => 
   assert.deepEqual(scoreParking(rows,entries),{parkingOvertakes:1,extraUnjustifiedParking:1,missingParkingTimes:0});
   entries.set('form',{arrivedAt:181,acceptedAt:185});
   assert.equal(scoreParking(rows,entries).parkingOvertakes,0,'equal millisecond arrivals do not overtake');
+  entries.set('form',{arrivedAt:182,acceptedAt:180});
+  assert.equal(scoreParking(rows,entries).parkingOvertakes,0,'an order stored first keeps its place over a Form answered earlier');
+  entries.set('form',{arrivedAt:182});
+  assert.equal(scoreParking(rows,entries).missingParkingTimes,1,'a missing shared intake time cannot pass');
 });
 
 test('the load driver reopens the actual page, discards the first editor, then sends only the new order', async()=>{

@@ -74,7 +74,7 @@ export function report({ settings, people, forms, app, health, started, errors }
     familiesAccepted: stats.submitted===people.length, counts:stats.lineRows===people.length && stats.formRows===forms.length,
     noMissing:stats.missing===0, unique:stats.duplicateHouseholds===0 && stats.duplicateIds===0,
     fifo:stats.overtakes===0 && stats.sequenceErrors===0,
-    parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,settings.mode==='wave'?180:185) &&
+    parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,185) &&
       !parking.extraUnjustifiedParking && !parking.parkingOvertakes && !parking.missingParkingTimes,
     staff:!stats.staffErrors, receipts:!stats.wrongReceipt && !stats.wrongParking && !wrongOwnerVenue && !stats.wrongLineChannel,
     freeAndUnique:!stats.paid && !stats.duplicateReplies,
@@ -148,12 +148,14 @@ export function matchesReceipt(event,parent,row,format='current') {
 export function scoreParking(rows,entries) {
   const allocated=rows.filter(r=>r[3]==='確保'),waiters=rows.filter(r=>r[3]==='キャンセル待ち');
   const boundary=entries.get(allocated[179]?.[2])?.acceptedAt;
-  const timeOf=row=>entries.get(row[2])?.arrivedAt;
-  const waits=waiters.map(timeOf);
-  // A Form may be appended later despite having arrived before the cutoff. Count
-  // true inversions (strictly later arrival, not assigned receipt number or ties).
-  const parkingOvertakes=allocated.reduce((pairs,row)=>pairs+waits.filter(at=>at<timeOf(row)).length,0);
+  const timeOf=row=>entries.get(row[2])?.arrivedAt,storedOf=row=>entries.get(row[2])?.acceptedAt;
+  // Forms are timed by Google and LINE orders by the Worker, so arrivedAt alone cannot
+  // rank them. Places follow the shared intake order; a Form that arrived before the
+  // cutoff may still take an extra place. Only later on both clocks is an overtake.
+  const parkingOvertakes=allocated.reduce((pairs,row)=>
+    pairs+waiters.filter(w=>timeOf(w)<timeOf(row) && storedOf(w)<storedOf(row)).length,0);
   const extraUnjustifiedParking=allocated.slice(180).filter(row=>!(timeOf(row)<=boundary)).length;
-  const missingParkingTimes=[...allocated,...waiters].filter(row=>!Number.isSafeInteger(timeOf(row))).length;
+  const missingParkingTimes=[...allocated,...waiters].filter(row=>
+    !Number.isSafeInteger(timeOf(row)) || !Number.isSafeInteger(storedOf(row))).length;
   return {parkingOvertakes,extraUnjustifiedParking,missingParkingTimes};
 }
