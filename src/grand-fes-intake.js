@@ -368,7 +368,6 @@ export class GrandFesIntake extends DurableObject {
       if(list.length && !additional) return publicState(await txn.get('order:'+list.at(-1)));
       const legacy=await txn.get('legacy:'+owner);
       if(legacy && !additional) return {...legacy,code};
-      if((await txn.get(children.map(k=>'child:'+k))).size) throw Error('fes_child_registered');
       const meta=await txn.get('meta')||{seq:0,at:0,pending:0,lastNumber:0};
       if(meta.lastNumber+meta.pending>=999) throw Error('fes_numbers_exhausted');
       const seq=meta.seq+1, at=Math.max(receivedAt,meta.at+1);

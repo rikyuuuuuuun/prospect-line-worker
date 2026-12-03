@@ -102,7 +102,7 @@ export async function fixture({ latency, fixedLatency, maxCalls, outage, linkOut
           await sleep(d * .55);
           result = gas.post(body, route);
           if (action === 'grand_fes_confirm_batch') {
-            for (const item of body.entries) entries.set(item.user, { arrivedAt: item.arrivedAt, acceptedAt: item.acceptedAt });
+            for (const item of body.entries) if (!entries.has(item.user)) entries.set(item.user, { arrivedAt: item.arrivedAt, acceptedAt: item.acceptedAt });
             stats.receivedBatches.push({ size: body.entries.length, ok: result.ok, message: result.message });
             for (const row of ledger()) if (!written.has(row[2])) written.set(row[2], Date.now());
           }
