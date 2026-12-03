@@ -6,7 +6,7 @@ import { report } from './score.mjs';
 
 const args = Object.fromEntries(process.argv.slice(2).map(arg => arg.split('=')));
 const settings = {
-  households: Number(args.n || 300), latency: Number(args.gas || 4000), maxCalls: 30,
+  households: Number(args.n || 300), latency: Number(args.gas || 4000), fixedLatency: args.fixed==='1', maxCalls: 30,
   mode: args.mode || 'wave', outage: Number(args.outage || 0), linkOutage: Number(args.linkOutage || 0),
   profile: args.profile || 'release', page: args.page || 'fixed', forms: 6,
 };

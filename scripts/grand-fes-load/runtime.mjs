@@ -40,7 +40,7 @@ function sheetLock() {
   };
 }
 
-export async function fixture({ latency, maxCalls, outage, linkOutage, page: pageVersion }) {
+export async function fixture({ latency, fixedLatency, maxCalls, outage, linkOutage, page: pageVersion }) {
   const random = randomSource(300);
   const opens = new Date(Date.now()-86400000).toISOString(), closes = new Date(Date.now()+86400000).toISOString();
   const gas = makeGas({ opens, closes });
@@ -88,7 +88,7 @@ export async function fixture({ latency, maxCalls, outage, linkOutage, page: pag
     if (inflight >= maxCalls) { stats.exceeded++; await sleep(300); return new Response('busy', { status: 429 }); }
     inflight++;
     stats.peak = Math.max(stats.peak, inflight);
-    const d = latency * (.75 + random() * .5);
+    const d = fixedLatency ? latency : latency * (.75 + random() * .5);
     try {
       let result;
       if (['grand_fes_confirm_batch','grand_fes_receipts_mark','grand_fes_receipts_hold'].includes(action)) {
@@ -108,7 +108,7 @@ export async function fixture({ latency, maxCalls, outage, linkOutage, page: pag
         } finally { lock.release(); }
         await sleep(d * .20);
       } else {
-        await sleep(d * .60);
+        await sleep(fixedLatency ? d : d * .60);
         result = gas.post(body, route);
       }
       return Response.json(JSON.parse(JSON.stringify(result)));

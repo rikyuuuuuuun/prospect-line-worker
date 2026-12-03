@@ -19,6 +19,7 @@ node scripts/grand-fes-load/run.mjs n=60 mode=cliff gas=4000 output=../small.jso
 | 250、300 | wave、cliff（全4通り） | 4000 | なし |
 | 250、300 | cliff | 4000 | `outage=300000` |
 | 300 | wave | 15000 | なし |
+| 300 | wave | 15000 | `fixed=1`（読み取りを含む全GAS呼び出しを15秒固定） |
 | 300 | cliff | 4000 | `linkOutage=60000` |
 
 各行を `node scripts/grand-fes-load/run.mjs n=300 mode=wave gas=4000 output=../wave300.json` の形で実行する。時計を加速しないため1件数分かかる。負荷を比較するPCでは他の計算処理を避ける。GAS v61との組合せは `FES_GAS_DIR` に旧GASを指定し、`n=60 mode=cliff profile=compat` を使う。旧Workerとの組合せは `FES_BUNDLE_DIR` に旧Workerのdry-runバンドルを指定し、`n=60 mode=cliff page=baseline profile=compat` を使う。`page=baseline profile=baseline` は修正前の表示・投稿を測定し、新しい基準に満たない場合は終了1になる。
