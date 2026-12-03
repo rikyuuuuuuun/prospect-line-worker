@@ -628,3 +628,23 @@ test('会場URLなしでは確認案内・自動投稿を出さず、確定後�
     assert.equal(f.calls.some(([a])=>a==='chat-proof'),false);
   }
 });
+
+test('新画面は旧GASの既存受付番号を復元し、会場別URLから番号付きキーワードを開ける',async()=>{
+  const id='TEST-GF27-008',other='TEST-GF27-009';
+  const old={id,children:input.children,sections:[]},latest={...old,id:other};
+  const keyword='グランドフェステスト控え '+id,url='https://line.me/R/oaMessage/%40club01';
+  for(const query of [venueQuery,'']){
+    const f=fixture({query,onState:(b,_,reply)=>reply(b.code?
+      {ok:true,state:'confirmed',legacy:true,id,code:b.code}:{ok:true,state:'missing',legacy:true}),
+      onOrder:(b,reply)=>reply({ok:true,state:'confirmed',legacy:true,id,code:b.code}),
+      form:{receipt:latest,history:[latest,old]},onVenueChat:(b,reply)=>{assert.equal(b.receiptId,id);return reply({ok:true,url,keyword});}});
+    await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
+    f.get('entry').onsubmit({preventDefault(){}});await submitReviewed(f);await f.get('checkReceipt').onclick();
+    const detail=f.get('history').firstElementChild;assert.ok(detail.open);
+    assert.match(detail.querySelector('summary').textContent,/TEST-GF27-008/);
+    assert.equal(f.calls.at(-1)[0],'form');assert.equal(f.calls.at(-1)[1].code,undefined);
+    const open=detail.querySelector('button');assert.equal(Boolean(open),Boolean(query));
+    if(open){await open.onclick();assert.deepEqual(f.opened,[url+'/?'+encodeURIComponent(keyword)]);}
+    assert.equal(f.messages.length,0);await f.get('addOrder').onclick();assert.equal(f.run('ready'),true);
+  }
+});
