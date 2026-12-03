@@ -9,6 +9,7 @@ import { pageContract } from './browser.mjs';
 
 const require = createRequire(new URL('package.json', worker));
 const { Miniflare, Response, convertV4MiniflareOptions } = require('miniflare');
+const { Pool } = require('undici');
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const user = n => 'U' + n.toString(16).padStart(32, '0');
 export const hex = text => createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -166,15 +167,26 @@ export async function fixture({ latency, fixedLatency, maxCalls, outage, linkOut
       [q, {maxBatchSize: 10, maxBatchTimeout: 1, maxRetries: 100}])),
     outboundService: outbound, handleStructuredLogs() {},
   }));
-  await instance.ready;
+  const endpoint=await instance.ready;
+  if (!['127.0.0.1','[::1]','localhost'].includes(endpoint.hostname)) throw Error('Expected a local workerd listener');
+  // Miniflare.dispatchFetch sets reset=true: every browser poll consumes a fresh TCP port.
+  // Ordinary keep-alive HTTP to the same workerd listener keeps Windows TIME_WAIT sockets
+  // from outnumbering the available ephemeral ports. All 300 orders and 210 signals can overlap.
+  const pool=new Pool(endpoint.origin,{connections:640,keepAliveTimeout:60000,keepAliveMaxTimeout:60000});
   const origin = 'https://fixture.test';
   // On Windows an entire wave can briefly exhaust the emulator's loopback accept backlog.
   // Replay the identical request and event ID on socket failure; the LINE clock continues.
   async function dispatch(url, options) {
     for (let attempt=0; ; attempt++) {
-      try { return await instance.dispatchFetch(url, options); }
+      try {
+        const path=new URL(url).pathname;
+        const result=await pool.request({path,method:options?.method||'GET',signal:options?.signal,
+          headers:{...options?.headers,'MF-Original-URL':url,'MF-Disable-Pretty-Error':'true'},body:options?.body});
+        const bytes=await result.body.arrayBuffer();
+        return new Response(bytes.byteLength ? bytes : null,{status:result.statusCode,headers:result.headers});
+      }
       catch (error) {
-        const kind=error.cause?.code;
+        const kind=error.cause?.code || error.code;
         if (!['ECONNREFUSED','ECONNRESET','UND_ERR_SOCKET','EADDRINUSE','ETIMEDOUT'].includes(kind) || attempt>=5) throw error;
         stats.transportRetries[kind]=(stats.transportRetries[kind]||0)+1;
         await sleep(200 * (attempt+1));
@@ -219,5 +231,5 @@ export async function fixture({ latency, fixedLatency, maxCalls, outage, linkOut
   }
   return { gas, stats, ledger, written, entries, events, page, versions, client, call, webhook,
     health: async () => (await dispatch(origin + '/health/grand-fes')).json(),
-    start: () => { clockStart = Date.now(); }, dispose: () => instance.dispose() };
+    start: () => { clockStart = Date.now(); }, dispose: async () => {await pool.destroy();await instance.dispose();} };
 }

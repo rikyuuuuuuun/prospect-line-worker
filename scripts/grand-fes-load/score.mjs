@@ -88,7 +88,9 @@ export function report({ settings, people, forms, app, health, started, errors }
   if(settings.linkOutage) checks.outageInjected=stats.linkReadFailures>0;
   if (!settings.outage && !settings.linkOutage) {
     if (settings.profile==='compat') {
-      checks.receiptsRemainOperational=stats.autoReplies>0 && stats.keywordReplies>0 && stats.visibleDetails===people.length;
+      checks.receiptsRemainOperational=stats.autoReplies>0 && stats.keywordReplies>0 &&
+        stats.keywordNotDispatched===0 && stats.autoReplies+stats.keywordReplies===people.length &&
+        stats.visibleDetails===people.length;
     } else {
       checks.ledgerP95=elapsed.length===mixed && stats.rowsP95msFromClick<=60000;
       if(settings.latency<=4000 && settings.profile!=='ledger'){
