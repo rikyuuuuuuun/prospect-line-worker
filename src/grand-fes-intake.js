@@ -52,7 +52,46 @@ export async function fesGas(env,route,body) {
   } finally {clearTimeout(timer);}
 }
 
+// All live and rehearsal screen reads share this named coordinator. Admission and webhook replies bypass it.
+export async function screenFesGas(ctx,env,route,body) {
+  const id=crypto.randomUUID();
+  let gate,timer,expires;
+  try {
+    gate=ctx.exports.GrandFesIntake.getByName('grand-fes-2027:screen-reads',{locationHint:'apac'});
+    expires=await Promise.race([gate.openScreenRead(id),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('gate_timeout')),2000);
+    })]);
+  } catch {
+    // The gate is an overload safeguard, not a dependency for looking up an existing receipt.
+    return fesGas(env,route,body);
+  } finally {clearTimeout(timer);}
+  if(!expires) throw Error('fes_screen_busy');
+  try {
+    if(expires-Date.now()<25000) throw Error('fes_screen_busy');
+    return await fesGas(env,route,body);
+  } finally {
+    const release=gate.closeScreenRead(id).catch(()=>{});
+    if(ctx.waitUntil) ctx.waitUntil(release);else await release;
+  }
+}
+
 export class GrandFesIntake extends DurableObject {
+  openScreenRead(id) {
+    return this.ctx.storage.transaction(async tx=>{
+      const now=Date.now(),leases=(await tx.get('screen-leases')||[]).filter(slot=>slot.until>now);
+      if(leases.length>=15) return false;
+      leases.push({id,until:now+26000});
+      await tx.put('screen-leases',leases);
+      return now+26000;
+    });
+  }
+  closeScreenRead(id) {
+    return this.ctx.storage.transaction(async tx=>{
+      const leases=await tx.get('screen-leases')||[];
+      const active=leases.filter(slot=>slot.until>Date.now() && slot.id!==id);
+      if(active.length) await tx.put('screen-leases',active);else await tx.delete('screen-leases');
+    });
+  }
   prepareReplyDraft(user,test,input) { return saveReplyDraft(this.ctx.storage,user,test,input); }
   receiveReplySignal(user,event) { return recordReplySignal(this.ctx.storage,user,event); }
   createChatProof(owner,route,id) {
@@ -369,7 +408,8 @@ export class GrandFesIntake extends DurableObject {
     try {
       await storage.transaction(tx=>removeExpired(tx,start));
       const batchLimit=this.v61Until>Date.now()?20:50;
-      const pending=await storage.list({prefix:'pending:',limit:batchLimit});
+      const writeAfter=(await storage.get('meta'))?.writeAfter||0;
+      const pending=start>=writeAfter?await storage.list({prefix:'pending:',limit:batchLimit}):new Map();
       if(pending.size) {
         const records=await storage.get([...pending.values()].map(code=>'order:'+code));
         let batch=[...pending.values()].map(code=>records.get('order:'+code));
@@ -437,13 +477,13 @@ export class GrandFesIntake extends DurableObject {
       if(delivery.size) await storage.delete([...delivery.keys()]);
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');
-        if(meta) await txn.put('meta',{...meta,failures:0});
+        if(meta && start>=writeAfter) await txn.put('meta',{...meta,failures:0,writeAfter:0});
         const next=[...(await txn.list({prefix:'pending:',limit:1})).values()][0];
         const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
         let due=first?Number(first.slice(7,20)):Infinity;
         if(next) {
           const record=await txn.get('order:'+next);
-          due=Math.min(due,Date.now()+(record.tries?1000*2**record.tries:1));
+          due=Math.min(due,Math.max(writeAfter,Date.now()+(record.tries?1000*2**record.tries:1)));
         } else if((await txn.list({prefix:'delivery:',limit:1})).size) due=Math.min(due,Date.now()+1);
         else if((await txn.list({prefix:'mark:',limit:1})).size || (await txn.list({prefix:'sent-keyword:',limit:1})).size) {
           due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
@@ -453,9 +493,9 @@ export class GrandFesIntake extends DurableObject {
     } catch(_) {
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');const failures=(meta?.failures||0)+1;
-        if(meta) await txn.put('meta',{...meta,failures});
+        const retryAt=Date.now()+Math.min(15000,1000*2**Math.min(failures,4));
+        if(meta) await txn.put('meta',{...meta,failures,writeAfter:retryAt});
         const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
-        const retryAt=Date.now()+Math.min(60000,1000*2**Math.min(failures,6));
         await txn.setAlarm(Math.min(retryAt,first?Number(first.slice(7,20)):Infinity));
         telemetry('ledger','retry',1,start,{attempt:failures});
       });

@@ -225,7 +225,10 @@ async function compatibility() {
     assert.equal(result.state,'pending');
     await intake.alarm();assert.equal((await intake.health()).pending,1);
     assert.equal(older.rows.length,0);
-    origin=current;await intake.alarm();
+    origin=current;
+    const retryAt=await storage.getAlarm(),realNow=Date.now;
+    Date.now=()=>retryAt;
+    try {await intake.alarm();} finally {Date.now=realNow;}
     assert.equal((await intake.state(user(12),code,false)).state,'confirmed');
     assert.equal((await intake.health()).pending,0);
     assert.equal(current.rows.length,3);

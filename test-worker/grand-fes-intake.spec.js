@@ -69,9 +69,11 @@ it('with an older GAS, a missing result or a lost committed response, accepted o
     if(batches.length===3)throw new TypeError('disconnect after write');
     return Response.json(confirmed(entries));
   };
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at+1000);
   for(let i=0;i<3;i++){
     await runDurableObjectAlarm(s);
     expect((await s.health()).pending).toBe(2);
+    clock.mockReturnValue(await runInDurableObject(s,(_,ctx)=>ctx.storage.getAlarm()));
   }
   await runDurableObjectAlarm(s);
   expect((await s.health()).pending).toBe(0);
@@ -206,4 +208,28 @@ it('a failed ledger mark waits, the next registration receives priority, and acc
   await runDurableObjectAlarm(store);expect((await store.state(id(33),code(33))).id).toBe('GF27-033');
   expect((await store.health()).markBacklog).toBe(32);fail=false;clock.mockReturnValue(at+40000);
   await runDurableObjectAlarm(store);expect(marks).toEqual([32,32]);expect((await store.health()).markBacklog).toBe(0);
+});
+
+it('after repeated congested ledger calls even an early maintenance alarm preserves the 2–15 second retry delay',async()=>{
+  const s=stub(),clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  await s.accept(id(1),order(1),false,at);
+  const attempts=[];
+  onBatch=()=>{
+    attempts.push(Date.now());
+    if(attempts.length<=5)return new Response(null,{status:attempts.length%2?429:503});
+    if(attempts.length===6)throw new DOMException('Timeout','AbortError');
+    return Response.json(confirmed([{code:code(1)}]));
+  };
+  let now=at;
+  for(const delay of [2000,4000,8000,15000,15000,15000]) {
+    await runDurableObjectAlarm(s);
+    const scheduled=await runInDurableObject(s,(_,ctx)=>ctx.storage.getAlarm());
+    expect(scheduled-now).toBe(delay);
+    const count=attempts.length;
+    clock.mockReturnValue(now+100);
+    await runDurableObjectAlarm(s);
+    expect(attempts).toHaveLength(count);
+    now=scheduled;clock.mockReturnValue(now);
+  }
+  await runDurableObjectAlarm(s);expect((await s.health()).pending).toBe(0);
 });

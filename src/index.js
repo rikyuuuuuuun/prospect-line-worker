@@ -883,9 +883,9 @@ async function verifyReservationAvailabilityBeforeSubmit_(env, routeKey, reserva
 }
 
 // Only a checked, aggregate-only response may enter the separately named rehearsal snapshot.
-export async function fetchRehearsalParking_(env,test=true) {
-  const {fesGas}=await import('./grand-fes-intake.js');
-  const result=await fesGas(env,ACTIVITY_GAS_ROUTE,JSON.stringify({
+export async function fetchRehearsalParking_(env,test=true,ctx) {
+  const {screenFesGas}=await import('./grand-fes-intake.js');
+  const result=await screenFesGas(ctx,env,ACTIVITY_GAS_ROUTE,JSON.stringify({
     source:test?'grand_fes_rehearsal_parking':'grand_fes_parking'
   }));
   const parking=result?.parkingAvailability;
@@ -932,7 +932,8 @@ async function readFesIdentity_(env,body,test) {
 async function handleGrandFes_(request, env, action,ctx) {
   const receivedAt = Date.now();
   try {
-    const {intakeFor,fesGas}=await import('./grand-fes-intake.js');
+    const {intakeFor,fesGas,screenFesGas}=await import('./grand-fes-intake.js');
+    const screenRead=(env,route,payload)=>screenFesGas(ctx,env,route,payload);
     const body = await readJsonBody_(request);
     const rehearsal = Object.hasOwn(body, 'rehearsalInvite');
     if (rehearsal && !await validFesInvite_(env,body.rehearsalInvite)) return json_({ok:false,message:'fes_invite'},403);
@@ -940,6 +941,7 @@ async function handleGrandFes_(request, env, action,ctx) {
     if (action==='parking') {
       const object=ctx.exports.AvailabilitySnapshot.getByName('grand-fes-2027:'+(rehearsal?'rehearsal':'live')+':parking',{locationHint:'apac'});
       const snapshot=await object.getRehearsalParking(body.allowRecent===true,rehearsal);
+      if(snapshot?.readGateFull) return json_({ok:false,message:'fes_unavailable'},503);
       if(!snapshot) return json_({ok:true,parkingAvailability:null,checkedAt:null,refreshNeeded:false},200);
       return json_({ok:true,...snapshot,refreshNeeded:snapshot.stale===true || Date.now()-snapshot.checkedAt>5000},200);
     }
@@ -952,7 +954,7 @@ async function handleGrandFes_(request, env, action,ctx) {
     }
     if(action==='chat-proof' || action==='venue-chat') {
       const {receiptChatAction}=await import('./grand-fes-chat-proof.js');
-      return json_(await receiptChatAction(action,body,identity.sub,rehearsal,env,ctx,ROUTES,fesGas),200);
+      return json_(await receiptChatAction(action,body,identity.sub,rehearsal,env,ctx,ROUTES,screenRead),200);
     }
     if (action==='state' || action==='order') {
       const store=intakeFor(ctx,rehearsal);
@@ -980,7 +982,8 @@ async function handleGrandFes_(request, env, action,ctx) {
       return json_({ok:true,queued:true},200);
     }
     const order = body.order || {};
-    const result = await fesGas(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
+    const forward=action==='submit'?fesGas:screenRead;
+    const result = await forward(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
       ...(body.includeHistory === true ? {includeHistory:true} : {}),
       ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
