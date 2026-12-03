@@ -585,3 +585,27 @@ test('追加申込では今回の受付番号を確認し、過去の控えや�
     assert.equal(f.messages.length,0);
   }
 });
+
+test('SDK投稿が未応答でも保存後2秒以内に完了表示し、後着の投稿結果は今回の画面だけに反映する',async t=>{
+  for(const outcome of ['success','failure','previous']){
+    const sdk=Promise.withResolvers();
+    const f=fixture({background:true,onSend:()=>sdk.promise});
+    await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
+    f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft.ready');
+    const started=performance.now();f.get('confirm').click();
+    const submit=f.get('parkingSubmit').onclick();f.draft.resolve();
+    let deadline;
+    try {
+      await Promise.race([submit,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('2秒以内に受付完了が表示されません')),2000);})]);
+      const elapsed=performance.now()-started;assert.ok(elapsed<2000);
+      t.diagnostic(outcome+' '+Math.round(elapsed)+'ms');
+      assert.equal(f.get('submitted').hidden,false);assert.equal(f.messages.length,1);
+      assert.doesNotMatch(f.get('submittedInfo').textContent,/控えがトークに届きます/);
+      if(outcome==='previous') f.run("showSubmitted({code:'b'.repeat(32),at:Date.now()})");
+      if(outcome==='failure') sdk.reject(Error('unavailable'));else sdk.resolve();
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(f.get('submittedInfo').textContent.includes('控えがトークに届きます'),outcome==='success');
+      assert.equal(f.messages.length,1);
+    } finally {clearTimeout(deadline);sdk.resolve();}
+  }
+});

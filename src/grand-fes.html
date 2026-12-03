@@ -1004,11 +1004,14 @@ function showSubmitted(sent) {
   el('review').hidden=el('entry').hidden=el('reload').hidden=el('saved').hidden=true;
   el('submitted').hidden=false;el('sendAgain').hidden=true;el('checkResult').textContent='';
   el('checkReceipt').disabled=false;
+  updateSubmittedInfo(sent);
+  status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
+  scheduleReceipt(receiptPoll);
+}
+function updateSubmittedInfo(sent) {
   el('submittedInfo').textContent=sent.replyRequested
     ? '会場の公式LINEから申し込んだ方は、この画面を閉じても大丈夫です。受付が確定すると、控えがトークに届きます。'
     : '申込控えを準備しています。同じ申込リンクからも受付状況を確認できます。';
-  status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
-  scheduleReceipt(receiptPoll);
 }
 function scheduleReceipt(poll,details=false) {
   clearTimeout(receiptTimer);
@@ -1049,10 +1052,16 @@ async function confirmOrder() {
     const result=await api('order',{code:intent.code,order:input,additional,venueLink});
     if(result.state==='rejected') throw Error(result.reason);
     if(!['pending','review','confirmed'].includes(result.state) || !/^[a-f0-9]{32}$/.test(result.code)) throw Error('fes_unavailable');
-    const sent={...intent,code:result.code,legacy:result.legacy===true,replyRequested:Boolean(signal && await signal && intent.code===result.code && !result.legacy),
+    const sent={...intent,code:result.code,legacy:result.legacy===true,replyRequested:false,
       ...(result.state==='confirmed' && result.id ? {acceptedId:result.id}: {})};
     rememberSent(sent);
     showSubmitted(sent);
+    if(signal && result.code===intent.code && !result.legacy) {
+      void signal.then(posted=>{
+        if(!posted || sentConfirmation!==sent) return;
+        sent.replyRequested=true;rememberSent(sent);updateSubmittedInfo(sent);
+      });
+    }
   }catch(error){status(friendly(error),true);}
   finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
