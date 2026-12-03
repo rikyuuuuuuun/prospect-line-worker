@@ -98,7 +98,7 @@ export class GrandFesIntake extends DurableObject {
         if(!history||history.version!==await tx.get('history-version:'+owner)) return null;
         ids=history.ids;
       }
-      if(!ids.length) return null;
+      if(!ids.length || ids.length>128) return null;
       const rows=await tx.get(ids.map(value=>'receipt:'+value)),receipts=[];
       for(const value of ids) {
         if(value.startsWith('TEST-')!==test) return null;
@@ -111,9 +111,7 @@ export class GrandFesIntake extends DurableObject {
       return {ok:true,venueVerified:true,transport:'reply-only',receipts};
     });
   }
-  async forgetReceipts(ids) {
-    await this.ctx.storage.transaction(async tx=>{for(const id of ids) await forgetReceipt(tx,id);});
-  }
+
   async claimKeyword(eventKey,tokenHash,marks) {
     return this.ctx.storage.transaction(async tx=>{
       const key='keyword:'+eventKey,old=await tx.get(key),now=Date.now();
@@ -441,22 +439,24 @@ export class GrandFesIntake extends DurableObject {
         const meta=await txn.get('meta');
         if(meta) await txn.put('meta',{...meta,failures:0});
         const next=[...(await txn.list({prefix:'pending:',limit:1})).values()][0];
-        if(next) {const r=await txn.get('order:'+next);await txn.setAlarm(Date.now()+(r.tries?1000*2**r.tries:1));}
-        else if((await txn.list({prefix:'delivery:',limit:1})).size) await txn.setAlarm(Date.now()+1);
-        else {
-          const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
-          let due=first?Number(first.slice(7,20)):Infinity;
-          if((await txn.list({prefix:'mark:',limit:1})).size || (await txn.list({prefix:'sent-keyword:',limit:1})).size) {
-            due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
-          }
-          if(Number.isFinite(due)) await txn.setAlarm(due);else await txn.deleteAlarm();
+        const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
+        let due=first?Number(first.slice(7,20)):Infinity;
+        if(next) {
+          const record=await txn.get('order:'+next);
+          due=Math.min(due,Date.now()+(record.tries?1000*2**record.tries:1));
+        } else if((await txn.list({prefix:'delivery:',limit:1})).size) due=Math.min(due,Date.now()+1);
+        else if((await txn.list({prefix:'mark:',limit:1})).size || (await txn.list({prefix:'sent-keyword:',limit:1})).size) {
+          due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
         }
+        if(Number.isFinite(due)) await txn.setAlarm(due);else await txn.deleteAlarm();
       });
     } catch(_) {
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');const failures=(meta?.failures||0)+1;
         if(meta) await txn.put('meta',{...meta,failures});
-        await txn.setAlarm(Date.now()+Math.min(60000,1000*2**Math.min(failures,6)));
+        const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
+        const retryAt=Date.now()+Math.min(60000,1000*2**Math.min(failures,6));
+        await txn.setAlarm(Math.min(retryAt,first?Number(first.slice(7,20)):Infinity));
         telemetry('ledger','retry',1,start,{attempt:failures});
       });
     }

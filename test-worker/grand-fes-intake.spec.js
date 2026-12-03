@@ -165,3 +165,28 @@ it('older GAS can reject 50 before writing: the first 20 and later admissions dr
   expect(attempts).toEqual([50,20,20,11]);expect(saved).toEqual(Array.from({length:51},(_,i)=>code(i+1)));
   expect((await store.health()).pending).toBe(0);
 });
+it('reads a complete sibling history only when every confirmed receipt still belongs to that owner, venue and scope',async()=>{
+  const store=stub(),venue='b/tsuruse',uid=id(1),input=order(1);
+  let ids=[];
+  onBatch=entries=>{
+    const result=confirmed(entries,ids.length);
+    for(const r of result.results) {
+      ids.push(r.id);r.receiptIds=[...ids];r.receipt={to:uid,route:venue,id:r.id,channelId:'1234567890',
+        ledgerRoute:venue,ledgerKey:'key-'+r.id,retryKey:crypto.randomUUID(),text:'family receipt'};
+    }
+    return Response.json(result);
+  };
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  await store.accept(uid,input,false,at);await runDurableObjectAlarm(store);
+  const second=order(2);second.additional=true;second.order.children[0].name+='二';
+  await store.accept(uid,second,false,at+1);await runDurableObjectAlarm(store);
+  expect((await store.cachedReceipts(uid,venue,undefined,false)).receipts.map(r=>r.id)).toEqual(ids);
+  expect(await store.cachedReceipts(id(2),venue,ids[0],false)).toBeNull();
+  expect((await store.cachedReceipts(uid,'b/meiho',ids[0],false)).receipts).toEqual([]);
+  expect(await store.cachedReceipts(uid,venue,ids[0],true)).toBeNull();
+  await store.queueSentMarks([{marks:[{id:ids[0],route:venue,retryKey:'key-'+ids[0],transport:'reply-only'}]}]);
+  expect(await store.cachedReceipts(uid,venue,undefined,false)).toBeNull();
+  clock.mockReturnValue(at+900001);await runDurableObjectAlarm(store);
+  expect(await store.cachedReceipts(uid,venue,ids[1],false)).toBeNull();
+  await runInDurableObject(store,async(_,s)=>expect((await s.storage.list({prefix:'receipt:'})).size).toBe(0));
+});
