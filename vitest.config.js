@@ -11,5 +11,5 @@ export default defineConfig({
       LINE_SECRET_B_TSURUSE: 'test-channel-secret',
     } },
   })],
-  test: { include: ['test-worker/*.spec.js'], fileParallelism: false },
+  test: { include: ['test-worker/*.spec.js'], globalSetup:['./fixtures/grand-fes-reopen-traces.mjs'], fileParallelism: false },
 });

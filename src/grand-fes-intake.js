@@ -5,6 +5,24 @@ import {draftNamespace,saveReplyDraft,recordReplySignal,finishReplyOrder} from '
 import {replyToGrandFesSubmission_} from './index.js';
 
 const seqKey=n=>String(n).padStart(8,'0');
+const receiptLifetime=15*60000;
+const receiptExpiry=(id,until)=>'expiry:'+String(until).padStart(13,'0')+':'+id;
+function validCachedReceipt(row,record) {
+  return row && row.to===record.entry.user && !record.entry.form && row.id===record.id &&
+    (record.test?/^TEST-GF27-\d{3}$/:/^GF27-\d{3}$/).test(row.id) &&
+    typeof row.text==='string' && typeof row.route==='string' && row.route.length>0 &&
+    typeof row.ledgerKey==='string' && typeof row.ledgerRoute==='string' && typeof row.retryKey==='string';
+}
+async function forgetReceipt(tx,id) {
+  const r=await tx.get('receipt:'+id);
+  if(r) await tx.delete(['receipt:'+id,receiptExpiry(id,r.until)]);
+}
+async function removeExpired(tx,now) {
+  for(const [key,id] of await tx.list({prefix:'expiry:'})) {
+    if(Number(key.slice(7,20))>now) break;
+    await forgetReceipt(tx,id);await tx.delete(key);
+  }
+}
 const publicState=r=>r ? {state:r.state,code:r.code,at:r.at,...(r.id?{id:r.id}:{}),...(r.reason?{reason:r.reason}:{})} : {state:'missing'};
 const telemetry=(stage,result,count,started,extra={})=>console.log(JSON.stringify({
   event:'grand_fes_'+stage,result,count,ms:Date.now()-started,...extra
@@ -34,7 +52,46 @@ export async function fesGas(env,route,body) {
   } finally {clearTimeout(timer);}
 }
 
+// All live and rehearsal screen reads share this named coordinator. Admission and webhook replies bypass it.
+export async function screenFesGas(ctx,env,route,body) {
+  const id=crypto.randomUUID();
+  let gate,timer,expires;
+  try {
+    gate=ctx.exports.GrandFesIntake.getByName('grand-fes-2027:screen-reads',{locationHint:'apac'});
+    expires=await Promise.race([gate.openScreenRead(id),new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error('gate_timeout')),2000);
+    })]);
+  } catch {
+    // The gate is an overload safeguard, not a dependency for looking up an existing receipt.
+    return fesGas(env,route,body);
+  } finally {clearTimeout(timer);}
+  if(!expires) throw Error('fes_screen_busy');
+  try {
+    if(expires-Date.now()<25000) throw Error('fes_screen_busy');
+    return await fesGas(env,route,body);
+  } finally {
+    const release=gate.closeScreenRead(id).catch(()=>{});
+    if(ctx.waitUntil) ctx.waitUntil(release);else await release;
+  }
+}
+
 export class GrandFesIntake extends DurableObject {
+  openScreenRead(id) {
+    return this.ctx.storage.transaction(async tx=>{
+      const now=Date.now(),leases=(await tx.get('screen-leases')||[]).filter(slot=>slot.until>now);
+      if(leases.length>=15) return false;
+      leases.push({id,until:now+26000});
+      await tx.put('screen-leases',leases);
+      return now+26000;
+    });
+  }
+  closeScreenRead(id) {
+    return this.ctx.storage.transaction(async tx=>{
+      const leases=await tx.get('screen-leases')||[];
+      const active=leases.filter(slot=>slot.until>Date.now() && slot.id!==id);
+      if(active.length) await tx.put('screen-leases',active);else await tx.delete('screen-leases');
+    });
+  }
   prepareReplyDraft(user,test,input) { return saveReplyDraft(this.ctx.storage,user,test,input); }
   receiveReplySignal(user,event) { return recordReplySignal(this.ctx.storage,user,event); }
   createChatProof(owner,route,id) {
@@ -71,11 +128,108 @@ export class GrandFesIntake extends DurableObject {
     const bytes=await crypto.subtle.sign('HMAC',await this.hashKey,encoder.encode('grand-fes-intake-v1\n'+value));
     return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');
   }
+  async cachedReceipts(user,route,id,test) {
+    const owner=await this.digest('owner:'+user);
+    return this.ctx.storage.transaction(async tx=>{
+      let ids=id?[id]:null;
+      if(!ids) {
+        const history=await tx.get('history:'+owner+':'+route);
+        if(!history||history.version!==await tx.get('history-version:'+owner)) return null;
+        ids=history.ids;
+      }
+      if(!ids.length || ids.length>128) return null;
+      const rows=await tx.get(ids.map(value=>'receipt:'+value)),receipts=[];
+      for(const value of ids) {
+        if(value.startsWith('TEST-')!==test) return null;
+        const saved=rows.get('receipt:'+value);
+        if(!saved||saved.row.to!==user) return null;
+        if(saved.until<=Date.now()) {await forgetReceipt(tx,value);return null;}
+        if(saved.row.route!==route) return id?{ok:true,venueVerified:true,transport:'reply-only',receipts:[]}:null;
+        receipts.push(saved.row);
+      }
+      return {ok:true,venueVerified:true,transport:'reply-only',receipts};
+    });
+  }
+
+  async claimKeyword(eventKey,tokenHash,marks) {
+    return this.ctx.storage.transaction(async tx=>{
+      const key='keyword:'+eventKey,old=await tx.get(key),now=Date.now();
+      const state=await tx.get('receipt-event:'+eventKey);
+      if(state==='sent'||state==='done'||state==='closed') return state;
+      if(old && old.tokenHash!==tokenHash) return 'closed';
+      if(old?.lease>now) return 'busy';
+      await tx.put(key,{tokenHash,marks,lease:now+12000});return 'claimed';
+    });
+  }
+  async finishKeyword(eventKey,state) {
+    return this.ctx.storage.transaction(async tx=>{
+      const key='keyword:'+eventKey,job=await tx.get(key);
+      if(!job) return;
+      if(state==='retry') {await tx.put(key,{...job,lease:0});return;}
+      await tx.put('receipt-event:'+eventKey,state);
+      if(state==='sent') {
+        for(const mark of job.marks) await forgetReceipt(tx,mark.id);
+        await tx.put('sent-keyword:'+eventKey,{eventKey,marks:job.marks});
+        const alarm=await tx.getAlarm();
+        if(alarm===null||alarm>Date.now()+15000) await tx.setAlarm(Date.now()+15000);
+      }
+      await tx.delete(key);
+    });
+  }
+  async queueSentMarks(groups) {
+    const now=Date.now();
+    return this.ctx.storage.transaction(async tx=>{
+      for(const group of groups) {
+        const {eventKey}=group;
+        const marks=eventKey?(await tx.get('sent-keyword:'+eventKey))?.marks:group.marks;
+        if(!marks) continue;
+        for(const m of marks) {
+          if(!/^(?:TEST-)?GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(m.id) || m.transport!=='reply-only' ||
+             typeof m.route!=='string' || typeof m.retryKey!=='string') throw Error('fes_input');
+          await forgetReceipt(tx,m.id);
+          await tx.put('mark:'+m.id,m);
+        }
+        if(eventKey) {
+          await tx.put('receipt-event:'+eventKey,'done');await tx.delete('sent-keyword:'+eventKey);
+        }
+      }
+      const alarm=await tx.getAlarm();
+      if(alarm===null||alarm>now+2000) await tx.setAlarm(now+2000);
+    });
+  }
+  async flushMarks() {
+    const storage=this.ctx.storage,now=Date.now();
+    const due=await storage.get('mark-retry-at')||0;
+    if(now<due || (await storage.list({prefix:'pending:',limit:1})).size) return;
+    const waiting=await storage.list({prefix:'sent-keyword:',limit:50});
+    if(waiting.size) await this.queueSentMarks([...waiting.values()]);
+    let marks=[...(await storage.list({prefix:'mark:',limit:this.smallMarksUntil>now?10:50})).values()];
+    if(!marks.length) return;
+    const mark=entries=>fesGas(this.env,null,JSON.stringify({source:'grand_fes_receipts_mark',entries}));
+    try {
+      let result=await mark(marks);
+      if(marks.length>10 && result?.ok===false && result.message==='fes_input') {
+        this.smallMarksUntil=now+60000;
+        if((await storage.list({prefix:'pending:',limit:1})).size) return;
+        marks=marks.slice(0,10);result=await mark(marks);
+      }
+      if(!result?.ok||!Array.isArray(result.receipts)) throw Error('fes_mark_retry');
+      const saved=new Set(result.receipts.map(r=>r.id));
+      await storage.transaction(async tx=>{
+        for(const m of marks) if(saved.has(m.id)) await tx.delete('mark:'+m.id);
+        if(marks.some(m=>!saved.has(m.id))) await tx.put('mark-retry-at',Date.now()+30000);
+        else await tx.delete('mark-retry-at');
+      });
+    } catch {
+      await storage.put('mark-retry-at',Date.now()+30000);
+    }
+  }
   async noteLegacy(user,id,code) {
     if(!/^U[\da-f]{32}$/i.test(user)||!/^(?:TEST-)?GF27-\d{3}$/.test(id)) return;
     const owner=await this.digest('owner:'+user);
     await this.ctx.storage.transaction(async txn=>{
       await txn.put('legacy:'+owner,{state:'confirmed',legacy:true,id});
+      await txn.delete('history-version:'+owner);
       if(code) await txn.put('legacy-code:'+owner+':'+code,{state:'confirmed',legacy:true,id,code});
       const meta=await txn.get('meta')||{seq:0,at:0,pending:0,lastNumber:0};
       meta.lastNumber=Math.max(meta.lastNumber,Number(id.slice(-3)));
@@ -224,9 +378,9 @@ export class GrandFesIntake extends DurableObject {
       await txn.put(ownerKey,[...list,code]);
       for(const child of children) await txn.put('child:'+child,code);
       await txn.put('pending:'+seqKey(seq),code);
-      await txn.put('meta',{...meta,seq,at,pending:meta.pending+1});
-      // An existing retry alarm must not be postponed by the arrival of another family.
-      if(await txn.getAlarm()===null) await txn.setAlarm(Date.now()+300);
+      await txn.put('meta',{...meta,seq,at,pending:meta.pending+1,lastArrival:Date.now()});
+      const alarm=await txn.getAlarm();
+      if(alarm===null || (!meta.pending && alarm>Date.now()+300)) await txn.setAlarm(Date.now()+300);
       return publicState(record);
     });
     telemetry('intake',result.state,1,receivedAt);
@@ -234,7 +388,7 @@ export class GrandFesIntake extends DurableObject {
   }
   async alarm() {
     const objectName=this.ctx.id?.name;
-    if(objectName?.startsWith(draftNamespace) || (!objectName && await this.ctx.storage.get('reply-order'))) {
+    if(objectName?.startsWith(draftNamespace) || (!objectName && (await this.ctx.storage.get('reply-owner') || await this.ctx.storage.get('reply-order')))) {
       return finishReplyOrder(this.ctx.storage,test=>intakeFor(this.ctx,test),
         (route,body)=>fesGas(this.env,route,JSON.stringify(body)),
         (body,rows)=>replyToGrandFesSubmission_(this.env,body,rows),this.env.GRAND_FES_INTAKE==='legacy');
@@ -252,11 +406,21 @@ export class GrandFesIntake extends DurableObject {
     // Persist a safety alarm before touching either external system.
     await storage.setAlarm(start+30000);
     try {
-      const pending=await storage.list({prefix:'pending:',limit:20});
+      await storage.transaction(tx=>removeExpired(tx,start));
+      const batchLimit=this.v61Until>Date.now()?20:50;
+      const writeAfter=(await storage.get('meta'))?.writeAfter||0;
+      const pending=start>=writeAfter?await storage.list({prefix:'pending:',limit:batchLimit}):new Map();
       if(pending.size) {
         const records=await storage.get([...pending.values()].map(code=>'order:'+code));
-        const batch=[...pending.values()].map(code=>records.get('order:'+code));
-        const data=await fesGas(this.env,null,JSON.stringify({source:'grand_fes_confirm_batch',entries:batch.map(r=>r.entry)}));
+        let batch=[...pending.values()].map(code=>records.get('order:'+code));
+        const confirm=rows=>fesGas(this.env,null,JSON.stringify({source:'grand_fes_confirm_batch',entries:rows.map(r=>r.entry)}));
+        let data=await confirm(batch);
+        if(batch.length>20 && data?.ok===false && data.message==='fes_input') {
+          // v61 rejects oversized envelopes before processing any entry. Retry the same leading rows.
+          this.v61Until=Date.now()+60000;
+          batch=batch.slice(0,20);
+          data=await confirm(batch);
+        }
         // An older GAS may acknowledge just the envelope. Only explicit, complete results can retire work.
         if(!data?.ok || !Number.isInteger(data.lastNumber) || data.lastNumber<0 || data.lastNumber>999 ||
           !Array.isArray(data.results) || data.results.length!==batch.length) throw Error('fes_batch_unconfirmed');
@@ -283,6 +447,15 @@ export class GrandFesIntake extends DurableObject {
               record.state=outcome.state;
               if(outcome.state==='confirmed') {
                 delete record.reason;record.id=outcome.id;
+                await txn.put('history-version:'+record.owner,record.code);
+                if(validCachedReceipt(outcome.receipt,record)) {
+                  const row=outcome.receipt,until=Date.now()+receiptLifetime;
+                  await txn.put('receipt:'+row.id,{row,until});
+                  await txn.put(receiptExpiry(row.id,until),row.id);
+                  if(Array.isArray(outcome.receiptIds) && outcome.receiptIds.includes(row.id)) {
+                    await txn.put('history:'+record.owner+':'+row.route,{version:record.code,ids:outcome.receiptIds});
+                  }
+                }
               } else {
                 const key='owner:'+record.owner;
                 await txn.put(key,(await txn.get(key)||[]).filter(c=>c!==record.code));
@@ -296,22 +469,34 @@ export class GrandFesIntake extends DurableObject {
         });
         telemetry('ledger','processed',batch.length,start,{waitMs:start-batch[0].at});
       }
+      // Let a burst of confirmations finish before taking the shared GAS write lock for delivery marks.
+      const quietAt=((await storage.get('meta'))?.lastArrival||0)+10000;
+      if(!pending.size && Date.now()>=quietAt) await this.flushMarks();
       const delivery=await storage.list({prefix:'delivery:',limit:20});
       // The ledger commit already succeeded. Old unsent push intents are retired locally.
       if(delivery.size) await storage.delete([...delivery.keys()]);
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');
-        if(meta) await txn.put('meta',{...meta,failures:0});
+        if(meta && start>=writeAfter) await txn.put('meta',{...meta,failures:0,writeAfter:0});
         const next=[...(await txn.list({prefix:'pending:',limit:1})).values()][0];
-        if(next) {const r=await txn.get('order:'+next);await txn.setAlarm(Date.now()+(r.tries?1000*2**r.tries:1));}
-        else if((await txn.list({prefix:'delivery:',limit:1})).size) await txn.setAlarm(Date.now()+1);
-        else await txn.deleteAlarm();
+        const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
+        let due=first?Number(first.slice(7,20)):Infinity;
+        if(next) {
+          const record=await txn.get('order:'+next);
+          due=Math.min(due,Math.max(writeAfter,Date.now()+(record.tries?1000*2**record.tries:1)));
+        } else if((await txn.list({prefix:'delivery:',limit:1})).size) due=Math.min(due,Date.now()+1);
+        else if((await txn.list({prefix:'mark:',limit:1})).size || (await txn.list({prefix:'sent-keyword:',limit:1})).size) {
+          due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
+        }
+        if(Number.isFinite(due)) await txn.setAlarm(due);else await txn.deleteAlarm();
       });
     } catch(_) {
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');const failures=(meta?.failures||0)+1;
-        if(meta) await txn.put('meta',{...meta,failures});
-        await txn.setAlarm(Date.now()+Math.min(60000,1000*2**Math.min(failures,6)));
+        const retryAt=Date.now()+Math.min(15000,1000*2**Math.min(failures,4));
+        if(meta) await txn.put('meta',{...meta,failures,writeAfter:retryAt});
+        const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
+        await txn.setAlarm(Math.min(retryAt,first?Number(first.slice(7,20)):Infinity));
         telemetry('ledger','retry',1,start,{attempt:failures});
       });
     }
@@ -336,15 +521,21 @@ export class GrandFesIntake extends DurableObject {
     if(kind==='retry20') await this.ctx.storage.put('retry20:'+id,true);
     else await this.ctx.storage.delete('retry20:'+id);
   }
+  async noteReplyFailure(code) {
+    if(/^[a-f0-9]{32}$/.test(code)) await this.ctx.storage.put('auto-failed:'+code,true);
+  }
   async health() {
     const storage=this.ctx.storage;
-    const [meta,pending,review]=await Promise.all([storage.get('meta'),
-      ...['pending:','review:'].map(prefix=>storage.list({prefix}))]);
+    const [meta,seeded,pending,review,marks,ready,failed]=await Promise.all([storage.get('meta'),storage.get('seeded'),
+      ...['pending:','review:','mark:','sent-keyword:','auto-failed:'].map(prefix=>storage.list({prefix}))]);
+    const waiting=new Set([...marks.values()].map(mark=>mark.id));
+    for(const group of ready.values()) for(const mark of group.marks) waiting.add(mark.id);
     const code=pending.values().next().value;
     const oldest=code?await storage.get('order:'+code):null;
     const oldestSeconds=oldest?Math.max(0,Math.floor((Date.now()-oldest.at)/1000)):0;
     const lastNumber=meta?.lastNumber||0;
     return {ok:oldestSeconds<=300&&!review.size&&lastNumber<900,
+      initialized:Boolean(seeded),autoReplyFailures:failed.size,markBacklog:waiting.size,
       pending:pending.size,oldestSeconds,review:review.size,delivery:0,retry20:0,monthly:0,lastNumber};
   }
 }

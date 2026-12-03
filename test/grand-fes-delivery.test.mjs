@@ -14,7 +14,21 @@ function fixture(t) {
   const store={async state(){return {state:'confirmed'};},async receiptCheckpoint(k,v) {
     if(v!==undefined) attempts.set(k,v);
     return attempts.get(k);
-  },async deliveryMetric(...m){metrics.push(m);}};
+  },async cachedReceipts(){return null;},
+    async claimKeyword(key,token,items) {
+      if(attempts.has('lock:'+key))return 'busy';
+      attempts.set('lock:'+key,items);return 'claimed';
+    },
+    async finishKeyword(key,state) {
+      if(state==='sent') attempts.set('marks:'+key,attempts.get('lock:'+key));
+      attempts.delete('lock:'+key);attempts.set(key,state);
+    },
+    async queueSentMarks(groups) {
+      if(settings.failMark) throw Error('test ledger failure');
+      for(const {eventKey} of groups) {
+        marks.push(...attempts.get('marks:'+eventKey));attempts.set(eventKey,'done');
+      }
+    },async deliveryMetric(...m){metrics.push(m);}};
   const ctx={exports:{GrandFesIntake:{getByName:()=>store}}};
   const settings={reply:200,push:200,error:'',failMark:false};
   t.mock.method(globalThis,'fetch',async(url,req)=>{
@@ -57,7 +71,7 @@ test('one keyword reply returns both family receipts; redelivery and lost ledger
   f.settings.failMark=true;await f.run(m);assert.equal(m.retries,1);
   f.settings.failMark=false;await f.run(m);await f.run(m);
   assert.equal(f.calls.reply,1);assert.equal(f.calls.push,0);assert.equal(f.calls.oauth,1);
-  assert.equal(m.acked,2);assert.equal(f.marks[0].retryKey,f.records[0].ledgerKey);
+  assert.equal(m.acked,2);assert.deepEqual(new Set(f.marks.map(m=>m.retryKey)),new Set(f.records.map(r=>r.ledgerKey)));
 });
 
 test('an expired, absent, rejected or uncertain token never falls back to push',async t=>{
@@ -120,7 +134,7 @@ test('a confirmed receipt replies immediately even while another sibling is pend
     const m=message(q);await f.run(m);
     assert.equal(m.acked,1);assert.equal(m.retries,0);assert.equal(f.calls.reply,i+1);
   }
-  assert.deepEqual(f.marks.map(mark=>mark.id),['GF27-002','GF27-001','GF27-002']);
+  assert.deepEqual(f.marks.map(mark=>mark.id),['GF27-002','GF27-002','GF27-001']);
   assert.equal(f.calls.push,0);
 });
 
@@ -145,4 +159,19 @@ test('editor status reads quota and consumption with one token and no outbound m
   });
   const result=await handleVenueLine('status',{route,channelId:'2011408359',includeQuota:true},env,routes);
   assert.deepEqual(result.quota,{type:'limited',limit:200,used:89,remaining:111});assert.equal(endpoints.length,4);
+});
+
+test('all ten keyword requests can start before any lookup finishes, and one failure leaves the other nine acknowledged',async t=>{
+  const f=fixture(t),wait=Promise.withResolvers(),all=Promise.withResolvers();
+  let active=0,peak=0;
+  const forward=async (...args)=>{
+    active++;peak=Math.max(peak,active);if(active===10)all.resolve();await wait.promise;active--;
+    if(JSON.parse(args[2]).eventId==='parallel-4') throw Error('one failed lookup');
+    return f.forward(...args);
+  };
+  const requests=Array.from({length:10},(_,i)=>message(grandFesKeyword(route,[{...event(),webhookEventId:'parallel-'+i}])));
+  const running=deliverGrandFesBatch(requests,env,routes,forward,f.ctx);
+  await all.promise;wait.resolve();await running;
+  assert.equal(peak,10);assert.equal(f.calls.reply,9);assert.equal(f.calls.push,0);
+  assert.equal(requests.filter(m=>m.acked).length,9);assert.equal(requests[4].retries,1);
 });

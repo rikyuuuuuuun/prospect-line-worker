@@ -12,11 +12,12 @@ export class AvailabilitySnapshot extends DurableObject {
     if(retryAfter>Date.now()) return age>=0 && age<=86400000 && prior ? {...prior,stale:true} : null;
     if(age>=0 && age<=(allowRecent ? 24*60*60*1000 : 5000)) return prior;
     if(!this.parkingRefresh) {
-      this.parkingRefresh=fetchRehearsalParking_(this.env,test).then(async snapshot=>{
+      this.parkingRefresh=fetchRehearsalParking_(this.env,test,this.ctx).then(async snapshot=>{
         await this.ctx.storage.put('rehearsal-parking',snapshot);
         this.rehearsalParking=snapshot;
         return snapshot;
-      }).catch(async()=>{
+      }).catch(async error=>{
+        if(error.message==='fes_screen_busy') return {readGateFull:true};
         this.parkingRetryAfter=Date.now()+5000;
         await this.ctx.storage.put('parking-retry-after',this.parkingRetryAfter);
         return age>=0 && age<=86400000 && prior ? {...prior,stale:true} : null;

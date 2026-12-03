@@ -69,9 +69,11 @@ it('with an older GAS, a missing result or a lost committed response, accepted o
     if(batches.length===3)throw new TypeError('disconnect after write');
     return Response.json(confirmed(entries));
   };
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at+1000);
   for(let i=0;i<3;i++){
     await runDurableObjectAlarm(s);
     expect((await s.health()).pending).toBe(2);
+    clock.mockReturnValue(await runInDurableObject(s,(_,ctx)=>ctx.storage.getAlarm()));
   }
   await runDurableObjectAlarm(s);
   expect((await s.health()).pending).toBe(0);
@@ -150,4 +152,84 @@ it('a transient error reaches review after two retries; a blocked successor reta
   await runDurableObjectAlarm(s);
   expect((await s.state(id(1),code(1))).state).toBe('confirmed');
   expect((await s.health()).review).toBe(0);
+});
+
+it('older GAS can reject 50 before writing: the first 20 and later admissions drain in their original order',async()=>{
+  const store=stub(),attempts=[],saved=[];
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  for(let i=1;i<=51;i++) await store.accept(id(i),order(i),false,at+i);
+  onBatch=entries=>{
+    attempts.push(entries.length);
+    if(entries.length>20) return Response.json({ok:false,message:'fes_input'});
+    const out=confirmed(entries,saved.length);saved.push(...entries.map(e=>e.code));return Response.json(out);
+  };
+  for(let i=0;i<3;i++) {clock.mockReturnValue(at+400+i*100);await runDurableObjectAlarm(store);}
+  expect(attempts).toEqual([50,20,20,11]);expect(saved).toEqual(Array.from({length:51},(_,i)=>code(i+1)));
+  expect((await store.health()).pending).toBe(0);
+});
+it('reads a complete sibling history only when every confirmed receipt still belongs to that owner, venue and scope',async()=>{
+  const store=stub(),venue='b/tsuruse',uid=id(1),input=order(1);
+  let ids=[];
+  onBatch=entries=>{
+    const result=confirmed(entries,ids.length);
+    for(const r of result.results) {
+      ids.push(r.id);r.receiptIds=[...ids];r.receipt={to:uid,route:venue,id:r.id,channelId:'1234567890',
+        ledgerRoute:venue,ledgerKey:'key-'+r.id,retryKey:crypto.randomUUID(),text:'family receipt'};
+    }
+    return Response.json(result);
+  };
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  await store.accept(uid,input,false,at);await runDurableObjectAlarm(store);
+  const second=order(2);second.additional=true;second.order.children[0].name+='二';
+  await store.accept(uid,second,false,at+1);await runDurableObjectAlarm(store);
+  expect((await store.cachedReceipts(uid,venue,undefined,false)).receipts.map(r=>r.id)).toEqual(ids);
+  expect(await store.cachedReceipts(id(2),venue,ids[0],false)).toBeNull();
+  expect((await store.cachedReceipts(uid,'b/meiho',ids[0],false)).receipts).toEqual([]);
+  expect(await store.cachedReceipts(uid,venue,ids[0],true)).toBeNull();
+  await store.queueSentMarks([{marks:[{id:ids[0],route:venue,retryKey:'key-'+ids[0],transport:'reply-only'}]}]);
+  expect(await store.cachedReceipts(uid,venue,undefined,false)).toBeNull();
+  clock.mockReturnValue(at+900001);await runDurableObjectAlarm(store);
+  expect(await store.cachedReceipts(uid,venue,ids[1],false)).toBeNull();
+  await runInDurableObject(store,async(_,s)=>expect((await s.storage.list({prefix:'receipt:'})).size).toBe(0));
+});
+it('a failed ledger mark waits, the next registration receives priority, and accumulated marks flush once in a group',async()=>{
+  const store=stub(),clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  const groups=Array.from({length:32},(_,i)=>({marks:[{id:'GF27-'+String(i+1).padStart(3,'0'),route:'b/tsuruse',retryKey:'key'+i,transport:'reply-only'}]}));
+  const marks=[];let fail=true;
+  origin.mockImplementation(async(_,opts)=>{
+    const p=JSON.parse(opts.body);
+    if(p.source==='grand_fes_intake_seed')return Response.json({ok:true,owners:[],lastNumber:32});
+    if(p.source==='grand_fes_confirm_batch')return Response.json(confirmed(p.entries,32));
+    marks.push(p.entries.length);if(fail)throw Error('marks unavailable');
+    return Response.json({ok:true,receipts:p.entries});
+  });
+  await store.queueSentMarks(groups);await runDurableObjectAlarm(store);expect(marks).toEqual([32]);
+  clock.mockReturnValue(at+1000);await store.accept(id(33),order(33),false,at+1000);
+  await runDurableObjectAlarm(store);expect((await store.state(id(33),code(33))).id).toBe('GF27-033');
+  expect((await store.health()).markBacklog).toBe(32);fail=false;clock.mockReturnValue(at+40000);
+  await runDurableObjectAlarm(store);expect(marks).toEqual([32,32]);expect((await store.health()).markBacklog).toBe(0);
+});
+
+it('after repeated congested ledger calls even an early maintenance alarm preserves the 2–15 second retry delay',async()=>{
+  const s=stub(),clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  await s.accept(id(1),order(1),false,at);
+  const attempts=[];
+  onBatch=()=>{
+    attempts.push(Date.now());
+    if(attempts.length<=5)return new Response(null,{status:attempts.length%2?429:503});
+    if(attempts.length===6)throw new DOMException('Timeout','AbortError');
+    return Response.json(confirmed([{code:code(1)}]));
+  };
+  let now=at;
+  for(const delay of [2000,4000,8000,15000,15000,15000]) {
+    await runDurableObjectAlarm(s);
+    const scheduled=await runInDurableObject(s,(_,ctx)=>ctx.storage.getAlarm());
+    expect(scheduled-now).toBe(delay);
+    const count=attempts.length;
+    clock.mockReturnValue(now+100);
+    await runDurableObjectAlarm(s);
+    expect(attempts).toHaveLength(count);
+    now=scheduled;clock.mockReturnValue(now);
+  }
+  await runDurableObjectAlarm(s);expect((await s.health()).pending).toBe(0);
 });

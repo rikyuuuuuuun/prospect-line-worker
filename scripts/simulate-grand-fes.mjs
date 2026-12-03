@@ -11,6 +11,10 @@ register('./fixtures/cloudflare-loader.mjs',import.meta.url);
 const {GrandFesIntake}=await import('../src/grand-fes-intake.js');
 if(!process.argv[2]) throw Error('Pass the matching prospect-gas checkout directory.');
 const gasRoot=resolve(process.argv[2]);
+const {venueLinks}=await import('../src/grand-fes-venues.js');
+const gasLinks=readFileSync(resolve(gasRoot,'apps/line-intake-gateway/src/GrandFesVenueLinks.gs'),'utf8');
+const distributed=Object.fromEntries([...gasLinks.matchAll(/'([a-f0-9]{16})'\s*:\s*'([^']+)'/g)].map(m=>[m[1],m[2]]));
+assert.deepEqual(venueLinks,distributed,'venue distribution codes drifted from GAS');
 const {fixture,user,order,backupResponse}=await import(pathToFileURL(resolve(gasRoot,'scripts/fixtures/grand-fes-runtime.mjs')));
 assert.deepEqual(readFileSync(new URL('../fixtures/grand-fes-order-contract.mjs',import.meta.url),'utf8').replaceAll('\r\n','\n'),
   readFileSync(resolve(gasRoot,'fixtures/grand-fes-order-contract.mjs'),'utf8').replaceAll('\r\n','\n'));
@@ -77,7 +81,7 @@ async function simulate(n,mode) {
     }
     assert.equal(payload.source,'grand_fes_confirm_batch');
     const entries=payload.entries;request++;
-    assert.ok(entries.length>=1&&entries.length<=20);
+    assert.ok(entries.length>=1&&entries.length<=50);
     assert.ok(entries.every((e,i)=>i===0 || e.at>entries[i-1].at));
     let fault;
     if(mode==='outage' && now<start+300000) fault='outage';
@@ -221,7 +225,10 @@ async function compatibility() {
     assert.equal(result.state,'pending');
     await intake.alarm();assert.equal((await intake.health()).pending,1);
     assert.equal(older.rows.length,0);
-    origin=current;await intake.alarm();
+    origin=current;
+    const retryAt=await storage.getAlarm(),realNow=Date.now;
+    Date.now=()=>retryAt;
+    try {await intake.alarm();} finally {Date.now=realNow;}
     assert.equal((await intake.state(user(12),code,false)).state,'confirmed');
     assert.equal((await intake.health()).pending,0);
     assert.equal(current.rows.length,3);
