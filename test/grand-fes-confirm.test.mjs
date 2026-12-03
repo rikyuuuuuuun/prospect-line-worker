@@ -11,18 +11,21 @@ const input={phone:'09000000000',school:'見本小学校',children:[{name:'見�
   extra:{arena:0,festival:1},parking:true};
 function fixture({resume=false,failConfirm=false,context='utou',query='',form={},receiptResult,init=async()=>{},
     beforeForm,readParking,beforeState,onOrder,onState,at=Date.parse('2026-12-03T12:00:00+09:00'),
-    userId='fixture',localStore,tabStore,testMode=true,loggedIn=true,hangInit=false}={}) {
+    userId='fixture',localStore,tabStore,testMode=true,loggedIn=true,hangInit=false,
+    permission='granted',onChatProof,onVenueChat,onSend}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027'+(testMode?'&rehearsal=test':'')+query});
   dom.document.body.innerHTML=html.slice(html.indexOf('<body'),html.lastIndexOf('<script>'));
   const get=id=>dom.document.getElementById(id);
   const draft=Promise.withResolvers(),delivered=Promise.withResolvers(),calls=[],messages=[],parkingCalls=[],sessions=[];
   let receiptCheck,accepted=false,activeCode,logins=0;
-  const later=[];
+  const later=[],opened=[];
   const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,ticketFees:{arena:5000,festival:5000,none:4000},
     ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
   const liff={init,isLoggedIn:()=>loggedIn,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:userId}),
     getContext:()=>{if(context==='unavailable')throw Error('context unavailable');return {type:context};},
-    isInClient:()=>context!=='external',login(){logins++;},logout(){},sendMessages:async m=>{messages.push(m);}};
+    isInClient:()=>context!=='external',login(){logins++;},logout(){},
+    permission:{query:async scope=>({state:scope==='chat_message.write'?permission:'denied'})},
+    sendMessages:async m=>{messages.push(m);return onSend?.(m);}};
   const reply=(data,status=data.ok?200:400)=>({ok:status<400,status,json:async()=>data});
   const fetch=async(url,opts)=>{
     const action=url.split('/').at(-1);
@@ -36,6 +39,8 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
       return reply(readParking?await readParking(parkingCalls.length):{ok:true,checkedAt:at,parkingAvailability:{state:'available',capacity:180,remaining:25}});
     }
     calls.push([action,body]);
+    if(action==='chat-proof' && onChatProof) return onChatProof(body,reply);
+    if(action==='venue-chat' && onVenueChat) return onVenueChat(body,reply);
     if(action==='state'){
       if(beforeState) await beforeState();
       if(onState) return onState(body,calls,reply);
@@ -52,21 +57,22 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
     }
     return reply(receiptResult||{ok:false,message:'fes_no_receipt'});
   };
-  const c={document:dom.document,location:dom.location,localStorage:localStore||dom.localStorage,sessionStorage:tabStore||dom.sessionStorage,
-    addEventListener:()=>{},liff,fetch,URLSearchParams,AbortController,TextEncoder,crypto:globalThis.crypto,Date,clearTimeout,performance,
+  const c={document:dom.document,location:{href:dom.location.href,search:dom.location.search,reload(){},assign:h=>opened.push(h)},localStorage:localStore||dom.localStorage,sessionStorage:tabStore||dom.sessionStorage,
+    addEventListener:dom.addEventListener.bind(dom),liff,fetch,URL,URLSearchParams,AbortController,TextEncoder,crypto:globalThis.crypto,Date,clearTimeout,performance,
     setTimeout(fn,ms){
       if([2000,4000,8000,15000].includes(ms)){receiptCheck=fn;return 0;}
       if(ms===10000){if(hangInit) return setTimeout(fn,0);return 0;}
+      if(ms===12000) return 0;
       if(ms===500)return setTimeout(fn,500);
       if(ms>=60000)return 0;
-      if(ms===14000 || ms===1000 || ms>60000) return 0;
+      if(ms===14000 || ms>60000) return 0;
       if(ms>0 && ms<=1000 && at<Date.parse('2026-12-20T12:00:00+09:00') && !testMode){later.push(fn);return 0;}
       return setTimeout(fn,0);
     },
     Option:function(label,value){const o=dom.document.createElement('option');o.textContent=label;o.value=value;return o;}};
   c.window=c;vm.createContext(c);
   vm.runInContext(script.replace('__FES_BOOT__',JSON.stringify({now:at,test:testMode,version:2})),c);
-  return {get,calls,parkingCalls,sessions,messages,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck(),
+  return {get,calls,parkingCalls,sessions,messages,opened,draft,delivered,run:code=>vm.runInContext(code,c),dom,checkTimer:()=>receiptCheck(),
     logins:()=>logins,localStore:c.localStorage,tabStore:c.sessionStorage};
 }
 
@@ -171,17 +177,19 @@ test('会場からの確定を自動照会し、処理中は転送と断定せ�
   }
 });
 
-test('受付済み画面は本人の公式LINEで使える受取キーワードを案内する',async()=>{
+test('確定後は自動送信済みと案内せず、受付番号ごとの受取と公式トークでのキーワード送信を案内する',async()=>{
   const f=fixture();await f.run('load()');
   assert.equal(f.calls[0][0],'state');assert.equal(f.calls[0][1].user,'fixture');
   const receipt={id:'TEST-GF27-001'};
   f.run('showAccepted('+JSON.stringify({receipt,delivery:'accepted'})+')');
   assert.equal(f.get('saved').hidden,false);
-  assert.match(f.get('delivery').textContent,/トークで申込控えをご確認/);
-  assert.doesNotMatch(f.get('saved').textContent,/TEST-GF27-001|リンク|タオル|駐車場/);
+  assert.match(f.get('saved').textContent,/受付番号 TEST-GF27-001/);
+  assert.doesNotMatch(f.get('saved').textContent,/届かな|控えを残しました|トークで申込控えをご確認/);
   assert.equal(f.get('saved').querySelector('a'),null);
   f.run('showAccepted('+JSON.stringify({receipt,delivery:'pending'})+')');
-  assert.match(f.get('saved').textContent,/グランドフェステスト控え/);
+  assert.match(f.get('saved').textContent,/入力欄のキーワードを送信/);
+  assert.equal(f.get('saved').querySelector('button.primary').textContent,'会場の公式LINEで控えを受け取る');
+  assert.equal(f.get('backToChat').className,'secondary');
   assert.equal(f.messages.length,0);
 });
 
@@ -422,4 +430,147 @@ test('通信失敗後に内容を変えたら以前の番号を照会し、未�
     assert.equal(f.get('submitted').hidden,false);assert.deepEqual(checks,[codes[0]]);
     assert.equal(new Set(codes).size,oldState==='missing'?2:1);
   }
+});
+
+const nonce='d'.repeat(32);
+function confirmedReceipt(id='TEST-GF27-001') {
+  return {id,children:input.children,sections:[{title:'会場の駐車場',value:'1台確保',lines:[]}],parking:'確保',
+    text:'【GRAND FES 2027　実機テスト控え】\n受付番号　'+id+'\n見本 花\n駐車場を1台確保しました。'};
+}
+function receiptFixture(receipts,options={}) {
+  return fixture({form:{receipt:receipts[0],history:receipts},...options});
+}
+const challengeText='グランドフェス トーク確認 '+nonce;
+function proofOK(body,reply){
+  return reply(body.challenge ? {ok:true,verified:body.challenge===nonce} : {ok:true,challenge:nonce,keyword:challengeText});
+}
+test('確定後に本人が選んだ1件だけ。署名済みトーク照合後に本文を1回投稿し、開き直しで自動再送しない',async()=>{
+  const receipts=[confirmedReceipt('TEST-GF27-002'),confirmedReceipt()];
+  const f=receiptFixture(receipts,{onChatProof:proofOK});
+  await f.run('load()');assert.equal(f.messages.length,0);
+  const details=f.get('history').querySelectorAll('details'),button=details[1].querySelector('button');
+  assert.equal(button.hidden,false);const sent=button.onclick();await button.onclick();await sent;
+  assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText,receipts[1].text]);
+  assert.ok(f.calls.filter(c=>c[0]==='chat-proof').every(([,b])=>b.receiptId===receipts[1].id));
+  assert.equal(button.hidden,true);assert.match(details[1].textContent,/会場の公式LINEのトークに控えを残しました/);
+  assert.equal(details[0].querySelector('button').hidden,false);
+  const reopen=receiptFixture(receipts,{localStore:f.localStore,tabStore:f.tabStore,onChatProof:proofOK});
+  await reopen.run('load()');assert.equal(reopen.messages.length,0);
+  assert.equal(reopen.get('history').querySelectorAll('details')[1].querySelector('button').hidden,true);
+});
+test('転送された個人トークは非個人の照合だけ。グループ・外部・許可拒否には合図も送信しない',async()=>{
+  const r=confirmedReceipt();
+  for(const [context,permission,count] of [['utou','granted',1],['utou','denied',0],['external','granted',0],['room','granted',0],['group','granted',0],['unavailable','granted',0]]){
+    const f=receiptFixture([r],{context,permission,onChatProof:(body,reply)=>
+      body.challenge?reply({ok:true,verified:false}):proofOK(body,reply)});
+    await f.run('load()');await f.get('history').querySelector('button').onclick();
+    assert.deepEqual(f.messages.map(m=>m[0].text),count?[challengeText]:[]);
+    assert.ok(!f.messages.some(m=>m[0].text.includes(r.id)));
+  }
+});
+test('照合中に非表示・切り替え・再表示した場合は本文を送信しない',async()=>{
+  const f=receiptFixture([confirmedReceipt()],{onChatProof:(body,reply)=>{
+    if(body.challenge)f.dom.dispatchEvent(new f.dom.Event('blur'));
+    return proofOK(body,reply);
+  }});
+  await f.run('load()');await f.get('history').querySelector('button').onclick();
+  assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText]);
+});
+test('本文送信の応答が不明なら送信済みを表示せず、同じ画面や開き直しで再投稿しない',async()=>{
+  const r=confirmedReceipt();
+  const f=receiptFixture([r],{onChatProof:proofOK,onSend:msgs=>{if(msgs[0].text===r.text)throw Error('indeterminate');}});
+  await f.run('load()');const button=f.get('history').querySelector('button');
+  await button.onclick();await button.onclick();assert.equal(f.messages.length,2);assert.equal(button.hidden,true);
+  assert.match(f.get('history').textContent,/送信結果を確認できません/);assert.doesNotMatch(f.get('history').textContent,/トークに控えを残しました/);
+  const returned=receiptFixture([r],{localStore:f.localStore,onChatProof:proofOK});
+  await returned.run('load()');await returned.get('history').querySelector('button').onclick();
+  assert.equal(returned.messages.length,0);assert.match(returned.get('history').textContent,/送信結果を確認できません/);
+});
+test('公式トークの指定先を検証し、同じ受付番号の無料キーワードだけを入力欄に渡す',async()=>{
+  const r=confirmedReceipt('GF27-ABCD1234-12AB');
+  const base='https://line.me/R/oaMessage/%40club01';
+  const keyword='グランドフェス控え '+r.id;
+  for(const [link,word,allowed] of [[base,keyword,true],['https://example.invalid/?next='+base,keyword,false],
+    [base,'グランドフェス控え',false],[base,keyword.replace(r.id,'GF27-002'),false],[base,r.text,false]]){
+    const f=receiptFixture([r],{context:'external',testMode:false,at:Date.parse('2026-12-20T12:01:00+09:00'),
+      onVenueChat:(b,reply)=>reply({ok:true,url:link,keyword:word})});
+    await f.run('load()');const buttons=f.get('history').querySelectorAll('button');await buttons[1].onclick();
+    assert.equal(f.opened.length,allowed?1:0);assert.equal(f.messages.length,0);
+    if(allowed)assert.equal(f.opened[0],base+'/?'+encodeURIComponent(keyword));
+    else assert.match(f.get('history').textContent,/「グランドフェス控え GF27-ABCD1234-12AB」と送ってください。/);
+  }
+});
+test('本文がない履歴・違う受付番号・テストと本番の取り違えは照合も投稿も始めない',async()=>{
+  const r=confirmedReceipt();
+  for(const text of [undefined,r.text.replace(r.id,'TEST-GF27-099'),r.text.replace('実機テスト控え','申込控え')]){
+    const f=receiptFixture([{...r,text}],{onChatProof:proofOK});await f.run('load()');
+    const [direct,venue]=f.get('history').querySelectorAll('button');
+    assert.equal(direct.hidden,true);assert.equal(venue.hidden,false);
+    await direct.onclick();assert.equal(f.messages.length,0);assert.equal(f.calls.some(c=>c[0]==='chat-proof'),false);
+  }
+});
+
+async function submitSibling({context='utou',consent=true,orderState='pending',differentCode=false,
+                            receiptId='TEST-GF27-002',verified=true,pendingChecks=0}={}) {
+  const older=confirmedReceipt(),current=confirmedReceipt('TEST-GF27-002');
+  const info={ok:true,receipt:receiptId===older.id?older:current,history:[older,current]};
+  const f=fixture({context,form:{receipt:older,history:[older]},receiptResult:info,
+    onOrder:(b,reply)=>reply({ok:true,state:orderState,code:differentCode?'e'.repeat(32):b.code}),
+    onState:(b,_,reply)=>{
+      if(b.code && pendingChecks>0){
+        pendingChecks--;
+        return reply({ok:true,state:'pending',hasHistory:true,code:b.code});
+      }
+      return reply({ok:true,state:'confirmed',hasHistory:true,id:b.code?current.id:older.id,code:b.code});
+    },
+    onChatProof:(b,reply)=>!verified && b.challenge ? reply({ok:true,verified:false}) : proofOK(b,reply)});
+  await f.run('load()');await f.get('addOrder').onclick();
+  f.run('restoreInputs('+JSON.stringify(input)+')');f.get('entry').onsubmit({preventDefault(){}});
+  f.get('confirm').click();assert.match(f.get('parkingQuestion').textContent,/駐車場/);
+  const combined=f.get('parkingSubmitWithReceipt');
+  assert.equal(combined.hidden,context!=='utou');
+  await (consent && !combined.hidden ? combined : f.get('parkingSubmit')).onclick();
+  assert.equal(f.messages.length,0);
+  assert.match(f.get('submittedInfo').textContent,/お待ちください.*同じリンク/);
+  assert.doesNotMatch(f.get('submitted').textContent,/控えが届|控えを残しました/);
+  assert.equal(f.get('checkReceipt').className,'primary');
+  assert.equal(f.get('toChat').className,'secondary');
+  return {f,current,older};
+}
+test('駐車場を確認して控え付きを選ぶと、前面にいる間に今回確定した子の分だけ1回投稿する',async()=>{
+  const {f,current}=await submitSibling();
+  await f.get('checkReceipt').onclick();
+  assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText,current.text]);
+  assert.ok(f.calls.filter(c=>c[0]==='chat-proof').every(([,b])=>b.receiptId===current.id));
+  const latest=f.get('history').firstElementChild;
+  assert.match(latest.firstElementChild.textContent,/TEST-GF27-002/);
+  assert.equal(latest.open,true);
+  assert.equal(latest.firstElementChild.nextElementSibling.className,'actions');
+  assert.ok(f.get('history').nextElementSibling.contains(f.get('addOrder')));
+  await f.get('checkReceipt').onclick();assert.equal(f.messages.length,2);
+});
+test('申込だけ・グループ・外部・前面切替・別の受付番号・別の送信番号・既存扱いでは本文も合図も投稿しない',async()=>{
+  for(const opts of [{consent:false},{context:'group'},{context:'external'},{blur:true},{receiptId:'TEST-GF27-001'},
+                      {differentCode:true},{orderState:'confirmed'}]){
+    const {f}=await submitSibling(opts);
+    if(opts.blur) f.dom.dispatchEvent(new f.dom.Event('blur'));
+    await f.get('checkReceipt').onclick();
+    assert.equal(f.get('saved').hidden,Boolean(opts.receiptId));assert.equal(f.messages.length,0);
+    assert.equal(f.calls.filter(c=>c[0]==='chat-proof').length,0);
+  }
+});
+test('申込時の控え送信の意思は再読込へ持ち越さず、個人トークで会場を照合できないときは公式LINEの受取を優先する',async()=>{
+  const {f,current}=await submitSibling({verified:false});
+  const reopened=receiptFixture([current],{localStore:f.localStore,tabStore:f.tabStore,onChatProof:proofOK});
+  await reopened.run('load()');assert.equal(reopened.messages.length,0);
+  assert.equal(reopened.get('history').querySelector('button.primary').textContent,'このトークに控えを残す');
+  await f.get('checkReceipt').onclick();assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText]);
+  assert.equal(f.get('history').querySelector('button.primary').textContent,'会場の公式LINEで控えを受け取る');
+});
+test('4回の自動照会が終わると再確認を案内し、同じ画面の手動確認も選択済みの受取を引き継ぐ',async()=>{
+  const {f,current}=await submitSibling({pendingChecks:4});
+  for(let i=0;i<4;i++) {f.checkTimer();await new Promise(resolve=>setImmediate(resolve));}
+  assert.match(f.get('checkResult').textContent,/受付状況を確認する.*押してください/);
+  assert.equal(f.messages.length,0);
+  await f.get('checkReceipt').onclick();assert.deepEqual(f.messages.map(m=>m[0].text),[challengeText,current.text]);
 });

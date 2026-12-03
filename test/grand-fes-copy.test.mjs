@@ -6,6 +6,7 @@ import {FES_GRADES} from '../src/grand-fes-order.js';
 
 const source=readFileSync(new URL('../src/grand-fes.html',import.meta.url),'utf8');
 const baseline=JSON.parse(readFileSync(new URL('../fixtures/grand-fes-copy-1962cb9.json',import.meta.url),'utf8'));
+const receiptActionCopy=JSON.parse(readFileSync(new URL('../fixtures/grand-fes-receipt-action-copy.json',import.meta.url),'utf8'));
 const japanese=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 function visibleLiterals(html) {
   const document=new Window({settings:{disableJavaScriptEvaluation:true,disableJavaScriptFileLoading:true,disableCSSFileLoading:true}}).document;
@@ -28,8 +29,8 @@ function visibleLiterals(html) {
   }
   return [...new Set(values.filter(v=>japanese.test(v)))].sort();
 }
-test('大会画面に開始点1962cb9以降の新しい日本語文を追加しない',()=>{
-  assert.deepEqual(visibleLiterals(source).filter(value=>!baseline.includes(value)),[]);
+test('開始点1962cb9以降の画面文言の追加は、本人が確定控えをトークに残す操作に限る',()=>{
+  assert.deepEqual(visibleLiterals(source).filter(value=>!baseline.includes(value)),receiptActionCopy);
 });
 test('保護者・スタッフの学年・参加券・人数はサーバー検査と一致する',async()=>{
   const {validateFesOrder}=await import('../src/grand-fes-order.js');

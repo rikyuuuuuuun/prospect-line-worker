@@ -10,7 +10,7 @@ async function fetchToken(channel,secret) {
 }
 
 // A batch owns its cache. Cache the promise so even concurrent deliveries to one venue share the request.
-async function credentials(body,env,routes,tokens) {
+export async function credentials(body,env,routes,tokens=new Map()) {
   const route=Object.hasOwn(routes,body.route) && routes[body.route];
   const secret=route && (env[route.secretBinding] || (body.route==='a/saitama-shibakawa' && env.LINE_CHANNEL_SECRET));
   const channel=String(body.channelId || '');
@@ -44,75 +44,48 @@ async function readQuota(headers) {
   } catch {return null;}
 }
 
+export function composeFesReply(receipts) {
+  const messages=[],included=[];
+  // Keep complete receipts together; prioritize newer siblings if a family's
+  // entire history exceeds LINE's five text messages in a single reply.
+  for(const receipt of [...receipts].reverse()) {
+    if(receipt.text.length>5000) continue;
+    const previous=messages.at(-1);
+    if(previous && previous.text.length+2+receipt.text.length<=5000) previous.text+='\n\n'+receipt.text;
+    else if(messages.length<5) messages.push({type:'text',text:receipt.text});
+    else break;
+    included.push(receipt);
+  }
+  return {messages,included};
+}
+
 export async function sendVenueReply(body,receipts,env,routes,tokens) {
-  if(!body.replyToken || !receipts.length || receipts.length>5 ||
+  if(!body.replyToken || !receipts.length ||
     !receipts.every(r=>validReceipt(r) && r.to===body.user && r.route===body.route)) throw Error('fes_reply_input');
+  const {messages}=composeFesReply(receipts);
+  if(!messages.length) return {ok:false,status:400};
   const token=await credentials({...body,channelId:receipts[0].channelId},env,routes,tokens);
   if(!token) return {ok:false,status:401};
+  // Authentication itself can be slow. Recheck immediately before using LINE's one-use reply token.
+  if(!Number.isSafeInteger(body.at) || Date.now()<body.at || Date.now()-body.at>=50000) return {ok:false,status:410};
   const res=await fetch(api+'message/reply',{
     method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'manual',signal:timeout(),
-    body:JSON.stringify({replyToken:body.replyToken,messages:receipts.map(r=>({type:'text',text:r.text}))})
+    body:JSON.stringify({replyToken:body.replyToken,messages})
   });
   return {ok:res.ok,status:res.status};
 }
 
-export async function handleVenueLine(action,body,env,routes,forward,tokens=new Map()) {
-  const channel=String(body.channelId||'');
-  if(!Object.hasOwn(routes,body.route) || !/^\d{9,12}$/.test(channel) ||
-    !(env[routes[body.route].secretBinding] || (body.route==='a/saitama-shibakawa' && env.LINE_CHANNEL_SECRET))) {
-    return {ok:false,state:'missing'};
-  }
-  let receipt;
-  if(action==='send' || action==='requested') {
-    if(!/^(?:TEST-GF27-\d{3}|GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4}))$/.test(body.id||'')) return {ok:false};
-    const lookup=action==='requested' ?
-      {source:'grand_fes_requested_details',id:body.id,user:body.user,eventId:body.eventId} :
-      {source:'grand_fes_delivery_details',id:body.id};
-    receipt=await forward(env,body.route,JSON.stringify(lookup),1);
-    if(!receipt?.ok || receipt.id!==body.id) return {ok:false};
-    if(receipt.monthly) return {ok:false,state:'monthly'};
-    if(receipt.sent) return {ok:true};
-    if(!validReceipt(receipt)) return {ok:false};
-  }
-  const token=await credentials(body,env,routes,tokens);
+export async function handleVenueLine(action,body,env,routes) {
+  // The legacy relay has no reply token. A deferred result also prevents an older
+  // gateway from recording a push that never occurred as successfully delivered.
+  if(action==='send' || action==='requested') return {ok:false,state:'liff_only'};
+  if(action!=='status') return {ok:false,state:'missing'};
+  const token=await credentials(body,env,routes,new Map());
   if(!token) return {ok:false,state:'credentials'};
   const headers={Authorization:'Bearer '+token};
-  if(action==='status') {
-    const res=await fetch(api+'channel/webhook/endpoint',{headers,redirect:'manual',signal:timeout()});
-    if(!res.ok) return {ok:false,state:'webhook'};
-    const settings=await res.json();
-    const ready=settings.active===true && settings.endpoint==='https://prospect-line-webhook.line-harness-trampoline.workers.dev/line/'+body.route;
-    return {ok:ready,state:ready?'ready':'webhook',...(body.includeQuota===true?{quota:await readQuota(headers)}:{})};
-  }
-  const sent=await fetch(api+'message/push',{
-    method:'POST',headers:{...headers,'Content-Type':'application/json','X-Line-Retry-Key':receipt.retryKey},
-    body:JSON.stringify({to:receipt.to,messages:[{type:'text',text:receipt.text}]}),redirect:'manual',signal:timeout()
-  });
-  if(sent.status===429) {
-    const msg=await sent.json().catch(()=>({}));
-    // Other 429s include per-channel rate and concurrent request limits; those must be retried.
-    if(typeof msg.message==='string' && /reached your monthly limit\.?$/i.test(msg.message.trim())) return {ok:false,state:'monthly'};
-  }
-  return {ok:sent.status===200 || (sent.status===409 && sent.headers.has('x-line-accepted-request-id'))};
-}
-
-// Old or mixed webhook envelopes still request their push through the authenticated GAS relay.
-// Use the ledger's verified retry key here as well, so retrying a failed N-column write cannot
-// repeat a monthly-limit request or send a second copy.
-export async function relayVenueLine(action,body,env,routes,forward,store) {
-  if(!store || !['send','requested'].includes(action)) return handleVenueLine(action,body,env,routes,forward);
-  let receipt;
-  const result=await handleVenueLine(action,body,env,routes,async(...args)=>{
-    receipt=await forward(...args);
-    if(!receipt?.ok || receipt.id!==body.id || !receipt.retryKey) return receipt;
-    const saved=await store.receiptCheckpoint(receipt.retryKey);
-    if(saved==='sent') return {...receipt,sent:true};
-    if(saved==='monthly') return {...receipt,monthly:true};
-    return receipt;
-  });
-  if(receipt?.ok && receipt.id===body.id && receipt.retryKey && (result.ok || result.state==='monthly')) {
-    await store.receiptCheckpoint(receipt.retryKey,result.ok?'sent':'monthly');
-  }
-  if(result.state==='monthly') await store.deliveryMetric(body.id,'monthly');
-  return result;
+  const res=await fetch(api+'channel/webhook/endpoint',{headers,redirect:'manual',signal:timeout()});
+  if(!res.ok) return {ok:false,state:'webhook'};
+  const settings=await res.json();
+  const ready=settings.active===true && settings.endpoint==='https://prospect-line-webhook.line-harness-trampoline.workers.dev/line/'+body.route;
+  return {ok:ready,state:ready?'ready':'webhook',...(body.includeQuota===true?{quota:await readQuota(headers)}:{})};
 }

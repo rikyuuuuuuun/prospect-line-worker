@@ -26,7 +26,6 @@ async function simulate(n,mode) {
   const queue={
     async sendBatch(batch) {
       queued.push(...batch.map(m=>m.body));
-      if(mode==='mixed' && !faults.includes('after-queue')) {faults.push('after-queue');throw Error('lost queue acknowledgement');}
     }
   };
   const env={GAS_WEBHOOK_URL:'https://gas.invalid/exec',GAS_FORWARD_KEY:'offline-fixture',GRAND_FES_RECEIPTS:queue};
@@ -148,9 +147,7 @@ async function simulate(n,mode) {
     }
     const parked=entries.filter(r=>r[3]==='確保').length;
     assert.ok(parked<=185);
-    // Queue delivery is at-least-once: the ledger's stable retry key is what
-    // prevents a lost acknowledgement from creating two distinct receipts.
-    assert.equal(new Set(queued.map(r=>r.id)).size,n);
+    assert.equal(queued.length,0,'automatic receipt delivery must not enqueue paid sends');
     const orderMeta=await storage.list({prefix:'order:'});
     for(const record of orderMeta.values()){
       assert.equal(record.state,'confirmed');assert.ok(!record.entry);
@@ -161,7 +158,7 @@ async function simulate(n,mode) {
     const firstWait=entries.findIndex(r=>r[3]==='キャンセル待ち');
     const overtaken=firstWait>=0?entries.filter(r=>r[3]==='確保' && Number(r[1])>Number(entries[firstWait][1])).length:0;
     assert.equal(overtaken,0,'a later family received a place ahead of an earlier wait-listed family');
-    if(mode==='mixed')for(const x of ['503','fes_busy','429','disconnect','after-write','after-queue'])assert.ok(faults.includes(x),x);
+    if(mode==='mixed')for(const x of ['503','fes_busy','429','disconnect','after-write'])assert.ok(faults.includes(x),x);
     if(mode==='outage')assert.ok([...accepted.values()].filter(t=>t<start+300000).length>n/2);
     assert.ok(publicLogs.every(l=>!JSON.stringify(l).match(/09000000000|模擬 |U[0-9a-f]{32}/i)));
     return {mode,families:n,forms:form.length,loss:n-line.length,duplicateOrders:line.length-new Set(line.map(r=>r[2])).size,
@@ -200,7 +197,7 @@ async function compatibility() {
   const queue={GRAND_FES_RECEIPTS:{async sendBatch(items){queued+=items.length;}}};
   const forward=async(_env,_route,body)=>{const {source,entries}=JSON.parse(body);return current.batch(source,entries);};
   for(let i=0;i<2;i++)await commitGrandFesBatch([item],queue,forward);
-  assert.equal(current.rows.length,2);assert.equal(ack,2);assert.ok(queued>=1);
+  assert.equal(current.rows.length,2);assert.equal(ack,2);assert.equal(queued,0);
 
   const env={GAS_WEBHOOK_URL:'https://gas.invalid/exec',GAS_FORWARD_KEY:'offline-fixture',GRAND_FES_RECEIPTS:{async sendBatch(){}}};
   const storage=new MemoryStorage(),intake=new GrandFesIntake({storage},env);

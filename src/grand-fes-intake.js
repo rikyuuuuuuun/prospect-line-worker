@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {childNameKey,fesOpen,validateFesOrder} from './grand-fes-order.js';
+import {chatProofNamespace,createProof,updateProof} from './grand-fes-chat-proof.js';
 
 const seqKey=n=>String(n).padStart(8,'0');
 const publicState=r=>r ? {state:r.state,code:r.code,at:r.at,...(r.id?{id:r.id}:{}),...(r.reason?{reason:r.reason}:{})} : {state:'missing'};
@@ -32,6 +33,12 @@ export async function fesGas(env,route,body) {
 }
 
 export class GrandFesIntake extends DurableObject {
+  createChatProof(owner,route,id) {
+    return createProof(this.ctx.storage,owner,route,id);
+  }
+  updateChatProof(owner,match) {
+    return updateProof(this.ctx.storage,owner,match);
+  }
   async lookupKey() {
     // Internal lookup hashes have to survive rotation of the GAS forwarding credential.
     const raw=await this.ctx.storage.transaction(async txn=>{
@@ -47,10 +54,10 @@ export class GrandFesIntake extends DurableObject {
     if(typeof key!=='string'||!/^(?:reply:)?[a-f0-9-]{36}$/i.test(key)) throw Error('fes_input');
     const k='receipt-event:'+key;
     if(value===undefined) return this.ctx.storage.get(k);
-    if(!['replying','push','sent','monthly'].includes(value)) throw Error('fes_input');
+    if(!['replying','sent','done','closed'].includes(value)) throw Error('fes_input');
     return this.ctx.storage.transaction(async txn=>{
       const old=await txn.get(k);
-      if(old==='sent'||old==='monthly'||(old==='push' && value==='replying')) return old;
+      if(['closed','done','monthly','push'].includes(old) || (old==='sent' && value!=='done')) return old;
       await txn.put(k,value);return value;
     });
   }
@@ -222,6 +229,11 @@ export class GrandFesIntake extends DurableObject {
     return result;
   }
   async alarm() {
+    const objectName=this.ctx.id?.name;
+    if(objectName?.startsWith(chatProofNamespace) || (!objectName && await this.ctx.storage.get('chat-proof'))) {
+      await this.ctx.storage.delete('chat-proof');
+      return;
+    }
     if(this.running) return this.running;
     this.running=this.drain().finally(()=>{this.running=null;});
     return this.running;
@@ -262,7 +274,6 @@ export class GrandFesIntake extends DurableObject {
               record.state=outcome.state;
               if(outcome.state==='confirmed') {
                 delete record.reason;record.id=outcome.id;
-                if(outcome.route) await txn.put('delivery:'+record.code,{id:outcome.id,route:outcome.route});
               } else {
                 const key='owner:'+record.owner;
                 await txn.put(key,(await txn.get(key)||[]).filter(c=>c!==record.code));
@@ -277,10 +288,8 @@ export class GrandFesIntake extends DurableObject {
         telemetry('ledger','processed',batch.length,start,{waitMs:start-batch[0].at});
       }
       const delivery=await storage.list({prefix:'delivery:',limit:20});
-      if(delivery.size) {
-        await this.env.GRAND_FES_RECEIPTS.sendBatch([...delivery.values()].map(body=>({body,contentType:'json'})));
-        await storage.delete([...delivery.keys()]);
-      }
+      // The ledger commit already succeeded. Old unsent push intents are retired locally.
+      if(delivery.size) await storage.delete([...delivery.keys()]);
       await storage.transaction(async txn=>{
         const meta=await txn.get('meta');
         if(meta) await txn.put('meta',{...meta,failures:0});
@@ -320,13 +329,13 @@ export class GrandFesIntake extends DurableObject {
   }
   async health() {
     const storage=this.ctx.storage;
-    const [meta,pending,review,delivery,retry20,monthly]=await Promise.all([storage.get('meta'),
-      ...['pending:','review:','delivery:','retry20:','monthly:'].map(prefix=>storage.list({prefix}))]);
+    const [meta,pending,review]=await Promise.all([storage.get('meta'),
+      ...['pending:','review:'].map(prefix=>storage.list({prefix}))]);
     const code=pending.values().next().value;
     const oldest=code?await storage.get('order:'+code):null;
     const oldestSeconds=oldest?Math.max(0,Math.floor((Date.now()-oldest.at)/1000)):0;
     const lastNumber=meta?.lastNumber||0;
-    return {ok:oldestSeconds<=300&&!review.size&&!monthly.size&&!retry20.size&&lastNumber<900,
-      pending:pending.size,oldestSeconds,review:review.size,delivery:delivery.size,retry20:retry20.size,monthly:monthly.size,lastNumber};
+    return {ok:oldestSeconds<=300&&!review.size&&lastNumber<900,
+      pending:pending.size,oldestSeconds,review:review.size,delivery:0,retry20:0,monthly:0,lastNumber};
   }
 }
