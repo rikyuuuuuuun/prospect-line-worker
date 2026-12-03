@@ -6,6 +6,7 @@ import { Sheet, Book } from './sheets.mjs';
 import { gas } from './paths.mjs';
 const dir = new URL('apps/line-intake-gateway/src/', gas);
 const src = ['コード.gs', 'GrandFes2027.gs', 'GrandFesGoogleForm.gs', 'GrandFesVenueLinks.gs', 'GrandFesStaffLedger.gs'].map(f => readFileSync(new URL(encodeURI(f), dir), 'utf8')).join('\n');
+export const gasHash = createHash('sha256').update(src).digest('hex');
 export const STAFF_ID = '1dmJbnwB2C0DcevyclJlO4cYf9seAzeUzkM52P9QtMH8';
 export function makeGas({ opens, closes, now = () => Date.now(), fetchUrl, staffPhoneText = true, linkRows = 1500 } = {}) {
   const props = new Map([['LINE_WEBHOOK_FORWARD_KEY', 'audit-forward-key-long-enough'], ['GF27_SHARED_INTAKE', '1']]);
@@ -32,5 +33,7 @@ export function makeGas({ opens, closes, now = () => Date.now(), fetchUrl, staff
   if (opens) { if (!code.includes("open: '2026-12-20T12:00:00+09:00'")) throw Error('open'); code = code.replace("open: '2026-12-20T12:00:00+09:00'", `open: '${opens}'`); }
   if (closes) { if (!code.includes("close: '2027-01-11T00:00:00+09:00'")) throw Error('close'); code = code.replace("close: '2027-01-11T00:00:00+09:00'", `close: '${closes}'`); }
   vm.runInContext(code, ctx);
-  return { ctx, props, main, staff, logs, mails, channels: vm.runInContext('GRAND_FES_LINE_CHANNEL_IDS', ctx), post: (payload, route = 'a/saitama-shibakawa') => ctx.doPost({ parameter: { key: 'audit-forward-key-long-enough', route }, postData: { contents: JSON.stringify(payload) } }) };
+  return { ctx, props, main, staff, logs, mails, channels: vm.runInContext('GRAND_FES_LINE_CHANNEL_IDS', ctx),
+    venues: vm.runInContext('PROSPECT_LINE_ROUTES', ctx), venueLinks: vm.runInContext('GRAND_FES_VENUE_LINKS', ctx),
+    post: (payload, route = 'a/saitama-shibakawa') => ctx.doPost({ parameter: { key: 'audit-forward-key-long-enough', route }, postData: { contents: JSON.stringify(payload) } }) };
 }

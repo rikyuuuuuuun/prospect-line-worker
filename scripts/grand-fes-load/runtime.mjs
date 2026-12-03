@@ -4,7 +4,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { worker, bundle, modulesRoot } from './paths.mjs';
-import { makeGas } from './gas.mjs';
+import { makeGas, gasHash } from './gas.mjs';
 import { pageContract } from './browser.mjs';
 
 const require = createRequire(new URL('package.json', worker));
@@ -40,7 +40,7 @@ function sheetLock() {
   };
 }
 
-export async function fixture({ latency, maxCalls, outage, linkOutage }) {
+export async function fixture({ latency, maxCalls, outage, linkOutage, page: pageVersion }) {
   const random = randomSource(300);
   const opens = new Date(Date.now()-86400000).toISOString(), closes = new Date(Date.now()+86400000).toISOString();
   const gas = makeGas({ opens, closes });
@@ -51,11 +51,22 @@ export async function fixture({ latency, maxCalls, outage, linkOutage }) {
   const script = source.replace(opening, `FES_OPENS = Date.parse("${opens}")`).replace(closing, `FES_CLOSES = Date.parse("${closes}")`);
   const htmlName = readdirSync(bundle).find(f => f.endsWith('.html'));
   const html = readFileSync(new URL(htmlName, bundle), 'utf8');
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  const versions = { workerSha256: digest(source), htmlSha256: digest(html), gasSha256: gasHash };
+  if (pageVersion==='fixed') {
+    const map=/\bvenueLinks\s*=\s*Object\.freeze\((\{[^}]+\})\)/.exec(source);
+    if (!map) throw Error('Missing compiled venue link registry in Worker');
+    const compiled=JSON.parse(map[1].replace(/,\s*}/,'}'));
+    const registry=Object.entries(gas.venueLinks);
+    if (!registry.length || Object.keys(compiled).length!==registry.length ||
+        registry.some(([code,route])=>compiled[code]!==route)) throw Error('Worker and GAS venue link registries differ');
+    versions.venueLinksChecked=registry.length;
+  }
   const page = pageContract(html);
   const secrets = Object.fromEntries([...new Set(source.match(/LINE_SECRET_[A-Z0-9_]+/g))].map(k => [k, 'secret']));
   const lock = sheetLock();
   const stats = { gasCalls: {}, exceeded: 0, peak: 0, lockFailures: 0, formFailures: 0, blocked: 0,
-    paid: 0, duplicateReplies: 0, invalidVenueAttempts: 0, memberFailures: 0, apiErrors: {}, receivedBatches: [] };
+    paid: 0, duplicateReplies: 0, invalidVenueAttempts: 0, memberFailures: 0, apiErrors: {}, transportRetries: {}, receivedBatches: [] };
   let inflight = 0, clockStart = Infinity;
   const written = new Map(), events = new Map(), entries = new Map();
   const original = gas.main.getSheetByName.bind(gas.main);
@@ -158,12 +169,14 @@ export async function fixture({ latency, maxCalls, outage, linkOutage }) {
   await instance.ready;
   const origin = 'https://fixture.test';
   // On Windows an entire wave can briefly exhaust the emulator's loopback accept backlog.
-  // Retry refused connections only. A request reaching workerd is never retried here.
+  // Replay the identical request and event ID on socket failure; the LINE clock continues.
   async function dispatch(url, options) {
     for (let attempt=0; ; attempt++) {
       try { return await instance.dispatchFetch(url, options); }
       catch (error) {
-        if (error.cause?.code!=='ECONNREFUSED' || attempt>=5) throw error;
+        const kind=error.cause?.code;
+        if (!['ECONNREFUSED','ECONNRESET','UND_ERR_SOCKET','EADDRINUSE','ETIMEDOUT'].includes(kind) || attempt>=5) throw error;
+        stats.transportRetries[kind]=(stats.transportRetries[kind]||0)+1;
         await sleep(200 * (attempt+1));
       }
     }
@@ -194,10 +207,11 @@ export async function fixture({ latency, maxCalls, outage, linkOutage }) {
       replyToken,source:{type:'user',userId:uid},message:{id:'m'+n,type:'text',text:message}}]});
     const response = await dispatch(origin + '/line/' + route, { method: 'POST', body,
       headers: { 'x-line-signature': createHmac('sha256','secret').update(body).digest('base64') } });
+    await response.arrayBuffer();
     if (response.status !== 200) throw Error('Signed webhook failed: ' + response.status);
     return token;
   }
-  return { gas, stats, ledger, written, entries, events, page, client, call, webhook,
+  return { gas, stats, ledger, written, entries, events, page, versions, client, call, webhook,
     health: async () => (await dispatch(origin + '/health/grand-fes')).json(),
     start: () => { clockStart = Date.now(); }, dispose: () => instance.dispose() };
 }

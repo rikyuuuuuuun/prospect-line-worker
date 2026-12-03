@@ -8,7 +8,6 @@ export function report({ settings, people, forms, app, health, started, errors }
   const rows=app.ledger(), all=[...people,...forms], byUid=new Map(all.map(r=>[r.uid,r]));
   const byId=new Map(rows.map(row=>[row[0],row])), byOwner=new Map(rows.map(row=>[row[2],row]));
   const staff=app.gas.staff.getSheetByName('参加者一覧').g.slice(1).filter(row=>row?.[0]);
-  const columns=[0,1,2,3,4,8,9,10,11,12,14];
   const expected=[];
   let missing=0,wrongParking=0,wrongReceipt=0,extraParking=0,firstWait=false,parkingOvertakes=0;
   const allocated=rows.filter(r=>r[3]==='確保'), boundary=requestBoundary(allocated,app.entries);
@@ -18,9 +17,11 @@ export function report({ settings, people, forms, app, health, started, errors }
     if (!record) { missing++; continue; }
     const order=record.order;
     const team=record.venue ? record.venue[1][0].toUpperCase() : '要確認';
+    const venue=record.venue ? app.gas.venues[record.venue[1]].venue.replace(/^\d+_/,'') : '要確認';
     order.children.forEach((c,i)=>expected.push([
-      row[0],c.name,c.kana,c.gradeDetail ? c.grade+'（'+c.gradeDetail+'）' : c.grade,team,ticket[c.ticket],
-      i ? '' : order.extra.arena,i ? '' : order.extra.festival,i ? '' : row[3],order.phone,c.gender,
+      row[0],c.name,c.kana,c.gradeDetail ? c.grade+'（'+c.gradeDetail+'）' : c.grade,team,venue,
+      record.venue ? '会場別URL' : '要確認',c.school||order.school||'',ticket[c.ticket],
+      i ? '' : order.extra.arena,i ? '' : order.extra.festival,i ? '' : row[3],order.phone,row[1],c.gender,
     ]));
     if (row[3] === 'キャンセル待ち') firstWait=true;
     if (row[3] === '確保' && firstWait) parkingOvertakes++;
@@ -29,7 +30,7 @@ export function report({ settings, people, forms, app, health, started, errors }
   }
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const staffErrors=Math.abs(staff.length-expected.length)+expected.slice(0,staff.length)
-    .filter((item,i)=>!same(item,columns.map(c=>staff[i][c]))).length;
+    .filter((item,i)=>!same(item,staff[i].slice(0,item.length))).length;
   let wrongOwnerVenue=0;
   for(const event of app.events.values()) {
     if (!event.replyAt) continue;
@@ -38,7 +39,7 @@ export function report({ settings, people, forms, app, health, started, errors }
     if (!parents?.venue || event.route!==parents.venue[1] || ids.length!==1 || byId.get(ids[0])?.[2]!==event.uid ||
         !parents.order.children.every(c=>event.text.includes(c.name))) wrongOwnerVenue++;
   }
-  const auto=people.filter(p=>p.official), keywords=people.filter(p=>p.keyword?.length);
+  const auto=people.filter(p=>p.official), keywords=people.filter(p=>!p.official || !p.event?.replyAt);
   for (const p of people) {
     if ((p.visible && p.visible.id!==byOwner.get(p.uid)?.[0]) || (p.autoId && p.autoId!==byOwner.get(p.uid)?.[0])) wrongReceipt++;
     if (p.visible && p.visible.parking!==byOwner.get(p.uid)?.[3]) wrongParking++;
@@ -56,8 +57,9 @@ export function report({ settings, people, forms, app, health, started, errors }
     rowsP95msFromClick:p95(elapsed), rowsP95msFromResponse:p95(writtenAfter('accepted')),
     staffRows:staff.length, expectedStaffRows:expected.length, staffErrors,
     official:auto.length, autoReplies:auto.filter(p=>p.event?.replyAt).length, keywords:keywords.length,
-    firstKeywordReplies:keywords.filter(p=>p.keyword[0]?.replyAt).length,
-    keywordReplies:keywords.filter(p=>p.keyword.some(e=>e.replyAt)).length,
+    firstKeywordReplies:keywords.filter(p=>p.keyword?.[0]?.replyAt).length,
+    keywordReplies:keywords.filter(p=>p.keyword?.some(e=>e.replyAt)).length,
+    keywordNotDispatched:keywords.filter(p=>!p.keyword?.length).length,
     autoIds:people.filter(p=>p.autoId).length, visibleDetails:people.filter(p=>p.visible).length,
     wrongReceipt, wrongParking, wrongOwnerVenue, wrongLineChannel:app.stats.invalidVenueAttempts,
     duplicateReplies:app.stats.duplicateReplies, paid:app.stats.paid,
@@ -68,6 +70,7 @@ export function report({ settings, people, forms, app, health, started, errors }
     sizes:[...new Set(app.stats.receivedBatches.map(b=>b.size))].sort((a,b)=>a-b),
     rejectionSizes:app.stats.receivedBatches.filter(b=>!b.ok).map(b=>[b.size,b.message]),
     failedClients:people.filter(p=>p.error).map(p=>p.error), backgroundErrors:errors, endpointErrors:app.stats.apiErrors,
+    loopbackRetries:app.stats.transportRetries,
   };
   const mixed=people.length+forms.length;
   const checks={
@@ -90,12 +93,12 @@ export function report({ settings, people, forms, app, health, started, errors }
       if(settings.latency<=4000){
         checks.automaticReplies=stats.autoReplies>=Math.ceil(.95*auto.length);
         checks.automaticIds=stats.autoIds===people.length;
-        checks.firstKeyword=stats.keywords>=people.length-auto.length && stats.firstKeywordReplies>=Math.ceil(.9*stats.keywords);
+        checks.firstKeyword=stats.keywordNotDispatched===0 && stats.firstKeywordReplies>=Math.ceil(.9*stats.keywords);
       }
     }
   }
   const failed=Object.keys(checks).filter(k=>!checks[k]);
-  return {passed:!failed.length,failed,settings,stats,checks,health};
+  return {passed:!failed.length,failed,settings,versions:app.versions,stats,checks,health};
 }
 
 function requestBoundary(allocated,entries) {
