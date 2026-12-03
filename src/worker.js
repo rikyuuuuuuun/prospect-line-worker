@@ -3,6 +3,7 @@ import { AssistantInbox, assistantRequest } from './assistant.js';
 import { GRAND_FES_RECEIPT_QUEUE } from './grand-fes-queue.js';
 import legacyAvailability from './legacy-availability.js';
 import { AvailabilitySnapshot } from './availability-snapshot.js';
+export { GrandFesIntake } from './grand-fes-intake.js';
 import { configDigest, verifyConfigPush, normalizeTrialConfig, currentTrialWindow, TRIAL_CONFIG_MAX_BYTES } from './trial-config.js';
 export { ReservationOutbox, AvailabilitySnapshot, AssistantInbox, configPushKeys };
 const OPTIONAL_E_SLOTS = {

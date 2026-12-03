@@ -20,6 +20,8 @@
  */
 
 export { ReservationOutbox } from './reservation-outbox.js';
+import {intakeFor,fesGas} from './grand-fes-intake.js';
+import {fesOpen,validateFesOrder} from './grand-fes-order.js';
 
 const ROUTES = Object.freeze({
   'a/saitama-shibakawa': route_('LINE_SECRET_A_SAITAMA_SHIBAKAWA', 'A', '01_さいたま芝川', 'さいたま市立芝川小学校体育館'),
@@ -171,7 +173,7 @@ export default {
     if (request.method === 'GET' && path === 'api/grand-fes/time') {
       return json_({ now: Date.now() }, 200);
     }
-    if (request.method === 'POST' && ['form', 'submit', 'confirm', 'receipt','parking'].some(action => path === 'api/grand-fes/' + action)) {
+    if (request.method === 'POST' && ['form','submit','confirm','receipt','parking','session','order','state'].some(action => path === 'api/grand-fes/' + action)) {
       return handleGrandFes_(request, env, path.split('/').pop(),ctx);
     }
 
@@ -812,6 +814,27 @@ async function handleGrandFes_(request, env, action,ctx) {
       return json_({ok:true,...snapshot,refreshNeeded:Date.now()-snapshot.checkedAt>5000},200);
     }
     const identity = await verifyLineIdToken_(body.idToken, env);
+    if (action==='state' || action==='order') {
+      const store=intakeFor(ctx,rehearsal);
+      if(action==='state') {
+        if(body.code!=null && !/^[a-f0-9]{32}$/.test(body.code)) throw Error('fes_input');
+        return json_({ok:true,...await store.state(identity.sub,body.code)},200);
+      }
+      if(env.GRAND_FES_INTAKE==='legacy') {
+        if(!fesOpen(receivedAt,rehearsal)) throw Error('fes_closed');
+        if(!/^[a-f0-9]{32}$/.test(body.code)) throw Error('fes_input');
+        const order=validateFesOrder(body.order);
+        const staged=await fesGas(env,ACTIVITY_GAS_ROUTE,JSON.stringify({source:'grand_fes_submit',lineUserId:identity.sub,
+          order,code:body.code,additional:body.additional===true,venueLink:body.venueLink,staffRehearsal:rehearsal}));
+        if(staged?.receipt?.id) return json_({ok:true,state:'confirmed',id:staged.receipt.id,code:body.code,legacy:true},200);
+        if(staged?.ok!==true || staged.confirmationCode!==body.code) throw Error(staged?.message||'fes_unavailable');
+        await env.LINE_WEBHOOK_QUEUE.send({v:2,kind:'grand_fes_confirm',user:identity.sub,code:body.code,at:receivedAt,test:rehearsal,expectVenueChat:false});
+        return json_({ok:true,state:'pending',code:body.code,legacy:true},200);
+      }
+      const result=await store.accept(identity.sub,body,rehearsal,receivedAt);
+      if(result.state==='rejected') throw Error(result.reason);
+      return json_({ok:true,...result},200);
+    }
     if (action === 'confirm') {
       if (!env.LINE_WEBHOOK_QUEUE || !env.GRAND_FES_RECEIPTS) return json_({ok:false,message:'fes_unavailable'},503);
       if (typeof body.code !== 'string' || !/^[a-f0-9]{32}$/.test(body.code) || typeof body.expectVenueChat !== 'boolean') {
@@ -824,7 +847,7 @@ async function handleGrandFes_(request, env, action,ctx) {
       return json_({ok:true,queued:true},200);
     }
     const order = body.order || {};
-    const result = await forwardToGas_(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
+    const result = await fesGas(env, ACTIVITY_GAS_ROUTE, JSON.stringify({
       source: 'grand_fes_' + action, lineUserId: identity.sub,
       ...(body.includeHistory === true ? {includeHistory:true} : {}),
       ...(action === 'submit' && body.additional === true ? {additional:true} : {}),
@@ -853,6 +876,9 @@ async function handleGrandFes_(request, env, action,ctx) {
     return json_({ ok: false, message: status ? result.message : 'fes_unavailable' }, status || 503);
   } catch (error) {
     if (error.message === 'invalid_line_identity') return json_({ ok: false, message: 'invalid_line_identity' }, 401);
+    const codes={fes_gender:400,fes_phone:400,fes_kana:400,fes_input:400,fes_duplicate_child:400,
+      fes_child_registered:409,fes_closed:409,fes_numbers_exhausted:409};
+    if(Object.hasOwn(codes,error.message)) return json_({ok:false,message:error.message},codes[error.message]);
     return json_({ ok: false, message: 'fes_unavailable' }, 503);
   }
 }
