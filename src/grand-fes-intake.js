@@ -114,17 +114,47 @@ export class GrandFesIntake extends DurableObject {
   async forgetReceipts(ids) {
     await this.ctx.storage.transaction(async tx=>{for(const id of ids) await forgetReceipt(tx,id);});
   }
+  async claimKeyword(eventKey,tokenHash,marks) {
+    return this.ctx.storage.transaction(async tx=>{
+      const key='keyword:'+eventKey,old=await tx.get(key),now=Date.now();
+      const state=await tx.get('receipt-event:'+eventKey);
+      if(state==='sent'||state==='done'||state==='closed') return state;
+      if(old && old.tokenHash!==tokenHash) return 'closed';
+      if(old?.lease>now) return 'busy';
+      await tx.put(key,{tokenHash,marks,lease:now+12000});return 'claimed';
+    });
+  }
+  async finishKeyword(eventKey,state) {
+    return this.ctx.storage.transaction(async tx=>{
+      const key='keyword:'+eventKey,job=await tx.get(key);
+      if(!job) return;
+      if(state==='retry') {await tx.put(key,{...job,lease:0});return;}
+      await tx.put('receipt-event:'+eventKey,state);
+      if(state==='sent') {
+        for(const mark of job.marks) await forgetReceipt(tx,mark.id);
+        await tx.put('sent-keyword:'+eventKey,{eventKey,marks:job.marks});
+        const alarm=await tx.getAlarm();
+        if(alarm===null||alarm>Date.now()+15000) await tx.setAlarm(Date.now()+15000);
+      }
+      await tx.delete(key);
+    });
+  }
   async queueSentMarks(groups) {
     const now=Date.now();
     return this.ctx.storage.transaction(async tx=>{
-      for(const {eventKey,marks} of groups) {
+      for(const group of groups) {
+        const {eventKey}=group;
+        const marks=eventKey?(await tx.get('sent-keyword:'+eventKey))?.marks:group.marks;
+        if(!marks) continue;
         for(const m of marks) {
           if(!/^(?:TEST-)?GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(m.id) || m.transport!=='reply-only' ||
              typeof m.route!=='string' || typeof m.retryKey!=='string') throw Error('fes_input');
           await forgetReceipt(tx,m.id);
           await tx.put('mark:'+m.id,m);
         }
-        if(eventKey) await tx.put('receipt-event:'+eventKey,'done');
+        if(eventKey) {
+          await tx.put('receipt-event:'+eventKey,'done');await tx.delete('sent-keyword:'+eventKey);
+        }
       }
       const alarm=await tx.getAlarm();
       if(alarm===null||alarm>now+2000) await tx.setAlarm(now+2000);
@@ -134,6 +164,8 @@ export class GrandFesIntake extends DurableObject {
     const storage=this.ctx.storage,now=Date.now();
     const due=await storage.get('mark-retry-at')||0;
     if(now<due || (await storage.list({prefix:'pending:',limit:1})).size) return;
+    const waiting=await storage.list({prefix:'sent-keyword:',limit:50});
+    if(waiting.size) await this.queueSentMarks([...waiting.values()]);
     let marks=[...(await storage.list({prefix:'mark:',limit:this.smallMarksUntil>now?10:50})).values()];
     if(!marks.length) return;
     const mark=entries=>fesGas(this.env,null,JSON.stringify({source:'grand_fes_receipts_mark',entries}));
@@ -414,7 +446,7 @@ export class GrandFesIntake extends DurableObject {
         else {
           const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
           let due=first?Number(first.slice(7,20)):Infinity;
-          if((await txn.list({prefix:'mark:',limit:1})).size) {
+          if((await txn.list({prefix:'mark:',limit:1})).size || (await txn.list({prefix:'sent-keyword:',limit:1})).size) {
             due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
           }
           if(Number.isFinite(due)) await txn.setAlarm(due);else await txn.deleteAlarm();

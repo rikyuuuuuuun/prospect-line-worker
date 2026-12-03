@@ -104,69 +104,76 @@ function usableNow(q) {const age=Date.now()-q.at;return age>=0 && age<50000;}
 const MAX_KEYWORD_ATTEMPTS=5;
 
 async function handleKeyword(message,env,routes,forward,tokens,ctx) {
-  const q=message.body,store=storeFor(ctx,q.test),started=Date.now();
-  const key=await eventKey(q);
-  let confirmed=false;
+  const q=message.body,store=storeFor(ctx,q.test),started=Date.now(),key=await eventKey(q);
   const finish=state=>{message.ack();log('keyword',state,[message],started);};
+  let claimed=false;
   try {
-    if(!store) throw Error('fes_delivery_storage');
     const previous=await store.receiptCheckpoint(key);
-    confirmed=previous==='sent';
-    if(previous==='done' || previous==='closed') {finish('already_handled');return;}
-    if(!confirmed && !usableNow(q)) {finish('reply_expired');return;}
+    if(previous==='done'||previous==='closed') {finish('already_handled');return;}
+    if(previous==='sent') return {eventKey:key,message,test:q.test};
+    if(!usableNow(q)) {finish('reply_expired');return;}
     const data=await store.cachedReceipts(q.user,q.route,q.id,q.test) ??
       await forward(env,q.route,JSON.stringify({source:'grand_fes_requested_receipts',transport:'reply-only',
-      user:q.user,eventId:q.eventId,test:q.test,at:q.at,...(q.id?{receiptId:q.id}:{})}),1);
+        user:q.user,eventId:q.eventId,test:q.test,at:q.at,...(q.id?{receiptId:q.id}:{})}),1);
     if(!data?.ok) throw Error('fes_keyword_read');
-    // Previous gateways could return the same owner's receipts from other venues.
-    if(data.transport!=='reply-only' || data.venueVerified!==true || !Array.isArray(data.receipts)) {
-      finish('reply_lookup_unavailable');return;
-    }
+    if(data.transport!=='reply-only'||data.venueVerified!==true||!Array.isArray(data.receipts)) {finish('reply_lookup_unavailable');return;}
     const receipts=q.id?data.receipts.filter(r=>r.id===q.id):data.receipts;
-    if(receipts.some(r=>r.to!==q.user || r.route!==q.route || typeof r.ledgerKey!=='string' ||
-      typeof r.ledgerRoute!=='string' || typeof r.text!=='string')) {finish('receipt_mismatch');return;}
-    if(!confirmed) {
-      if(!receipts.length) {
-        if(data.pending || ['pending','review'].includes((await store.state(q.user,undefined,q.test)).state)) throw Error('fes_delivery_pending');
-        finish('no_receipt');return;
-      }
-      const {included}=composeFesReply(receipts);
-      if(!included.length) {finish('reply_too_long');return;}
-      for(const r of included) await store.receiptCheckpoint(r.retryKey,'replying');
-      await store.receiptCheckpoint(key,'replying');
-      const response=await sendVenueReply(q,receipts,env,routes,tokens);
-      if(!response.ok) {
-        if(response.status===429 || response.status>=500) throw Error('fes_reply_transient');
-        await store.receiptCheckpoint(key,'closed');
-        finish('reply_unavailable');return;
-      }
-      await store.receiptCheckpoint(key,'sent');
-      confirmed=true;
-      await store.forgetReceipts(included.map(r=>r.id));
+    if(receipts.some(r=>r.to!==q.user||r.route!==q.route||r.id.startsWith('TEST-')!==q.test||
+      typeof r.ledgerKey!=='string'||typeof r.ledgerRoute!=='string'||typeof r.text!=='string')) {finish('receipt_mismatch');return;}
+    if(!receipts.length) {
+      if(data.pending||['pending','review'].includes((await store.state(q.user,undefined,q.test)).state)) throw Error('fes_delivery_pending');
+      finish('no_receipt');return;
     }
-    // Only the free reply's actual members are marked. A later sibling can have appeared since delivery.
-    const marks=[];
-    for(const r of receipts) if(await store.receiptCheckpoint(r.retryKey)==='replying') {
-      marks.push({id:r.id,route:r.ledgerRoute,retryKey:r.ledgerKey,transport:'reply-only'});
+    const {included}=composeFesReply(receipts);
+    if(!included.length) {finish('reply_too_long');return;}
+    const marks=included.map(r=>({id:r.id,route:r.ledgerRoute,retryKey:r.ledgerKey,transport:'reply-only'}));
+    const tokenHash=await eventKey({...q,eventId:q.replyToken});
+    const claim=await store.claimKeyword(key,tokenHash,marks);
+    if(claim==='sent') return {eventKey:key,message,test:q.test};
+    if(claim==='busy') throw Error('fes_reply_busy');
+    if(claim!=='claimed') {finish('already_handled');return;}
+    claimed=true;
+    const response=await sendVenueReply(q,receipts,env,routes,tokens);
+    if(!response.ok) {
+      if(response.status===429||response.status>=500) throw Error('fes_reply_transient');
+      await store.finishKeyword(key,'closed');finish('reply_unavailable');return;
     }
-    for(let i=0;i<marks.length;i+=10) {
-      const group=marks.slice(i,i+10),out=await batchCall(env,forward,'grand_fes_receipts_mark',group);
-      if(!group.every(r=>out.receipts.some(row=>row.id===r.id))) throw Error('fes_mark_retry');
-    }
-    await store.receiptCheckpoint(key,'done');
-    finish('complete');
+    await store.finishKeyword(key,'sent');
+    return {eventKey:key,message,test:q.test};
   } catch {
-    if(message.attempts>=MAX_KEYWORD_ATTEMPTS || (!confirmed && !usableNow(q))) {finish(confirmed?'mark_unavailable':'reply_unavailable');return;}
+    if(claimed) await store.finishKeyword(key,'retry');
+    if(message.attempts>=MAX_KEYWORD_ATTEMPTS||!usableNow(q)) {finish('reply_unavailable');return;}
     log('keyword','retry',[message],started);
-    // Keep attempts inside the one-use token window. Ledger marks after a verified success have the same finite bound.
     message.retry({delaySeconds:Math.min(4,2**Math.min(message.attempts-1,2))});
   }
 }
 
 export async function deliverGrandFesBatch(messages,env,routes,forward,ctx) {
   const tokens=new Map();
-  for(const message of messages) {
-    if(validKeywordJob(message.body,routes)) await handleKeyword(message,env,routes,forward,tokens,ctx);
-    else message.ack(); // Includes saved {id,route} push tasks from before the transition.
+  const jobs=await Promise.allSettled(messages.map(message=>{
+    if(validKeywordJob(message.body,routes)) return handleKeyword(message,env,routes,forward,tokens,ctx);
+    message.ack();
+  }));
+  const groups=new Map();
+  for(const [i,result] of jobs.entries()) {
+    if(result.status==='rejected') {
+      const m=messages[i];if(m.attempts>=MAX_KEYWORD_ATTEMPTS) m.ack();else m.retry({delaySeconds:2});
+      continue;
+    }
+    const item=result.value;
+    if(!item) continue;
+    if(!groups.has(item.test)) groups.set(item.test,[]);
+    groups.get(item.test).push(item);
   }
+  await Promise.all([...groups].map(async ([test,items])=>{
+    try {
+      await storeFor(ctx,test).queueSentMarks(items.map(item=>({eventKey:item.eventKey})));
+      for(const item of items) item.message.ack();
+    } catch {
+      // Each successful reply already has a durable mark. The intake alarm also recovers this hand-off.
+      for(const {message} of items) {
+        if(message.attempts>=MAX_KEYWORD_ATTEMPTS) message.ack();else message.retry({delaySeconds:2});
+      }
+    }
+  }));
 }
