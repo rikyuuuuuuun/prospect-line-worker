@@ -604,33 +604,12 @@ function updateParking(initial=false) {
   })().finally(()=>{parkingRead=undefined;});
   return parkingRead;
 }
-// LINE discloses a chat type but no recipient ID. A proof only applies to this
-// uninterrupted, foreground invocation after its challenge reaches the venue.
-let receiptView=0,receiptFocus=0;
-let sendOnConfirmation,nextReceiptCheck;
-const activeReceipts=new Set(),receiptDelivery=new Map();
-window.addEventListener('blur',()=>{receiptFocus++;});
-window.addEventListener('pagehide',()=>{receiptFocus++;});
-document.addEventListener('visibilitychange',()=>{if(document.hidden) receiptFocus++;});
+let receiptView=0,nextReceiptCheck;
 
 function personalChat() {
   try{return client?.isInClient() && client.getContext()?.type==='utou';}catch(_){return false;}
 }
 function notice(p,text) {p.hidden=!text;p.textContent=text;}
-function receiptKey(id) {return 'gf27-local-chat:'+scope+':'+user+':'+id;}
-function deliveredState(id) {
-  const key=receiptKey(id);
-  return receiptDelivery.get(key)||storage('localStorage',key)||storage('sessionStorage',key);
-}
-function markDelivery(id,value) {
-  const key=receiptKey(id);
-  receiptDelivery.set(key,value);storage('localStorage',key,value);storage('sessionStorage',key,value);
-}
-function confirmedText(r) {
-  return typeof r.text==='string' && r.text.length<=5000 &&
-    r.text.startsWith(rehearsal?'【GRAND FES 2027　実機テスト控え】\n':'【GRAND FES 2027　申込控え】\n') &&
-    r.text.split('\n').includes('受付番号　'+r.id);
-}
 function chatTimeout(promise,ms=12000) {
   let timer;
   return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('chat_timeout')),ms);})])
@@ -646,30 +625,15 @@ function venueUrl(info,id) {
   if(!target || info.keyword!==receiptKeyword(id)) throw Error('venue');
   return 'https://line.me/R/oaMessage/'+encodeURIComponent(target[1])+'/?'+encodeURIComponent(info.keyword);
 }
-function receiptActions(detail,r,automatic,backgroundDelivery) {
+function receiptActions(detail,r) {
   const validId=rehearsal ? /^TEST-GF27-\d{3}$/ : /^GF27-(?:\d{3}|[A-F0-9]{8}-[A-F0-9]{4})$/;
   if(!user || !validId.test(r.id)) return;
   const row=document.createElement('div');row.className='actions';
-  const save=document.createElement('button'),open=document.createElement('button');
-  save.type=open.type='button';save.className='primary';open.className='secondary';
-  save.textContent='申込控えを受け取る';open.textContent='会場の公式LINEで控えを受け取る';
-  const explanation=document.createElement('p'),venueHelp=document.createElement('p'),message=document.createElement('p');
-  explanation.className=venueHelp.className=message.className='help';message.setAttribute('role','status');
-  explanation.textContent='最初に、送信先を確認するメッセージをこのトークに送ります。';
+  const open=document.createElement('button');open.type='button';open.className='primary';
+  open.textContent='会場の公式LINEで控えを受け取る';
+  const venueHelp=document.createElement('p'),message=document.createElement('p');
+  venueHelp.className=message.className='help';message.setAttribute('role','status');message.hidden=true;
   venueHelp.textContent='公式LINEを開いたら、入力欄のキーワードを送信してください。送信せずに戻った場合は、もう一度開けます。';
-  let preferOfficial=false;
-  const display=()=>{
-    const marked=deliveredState(r.id);
-    const sending=activeReceipts.has(r.id);
-    row.hidden=venueHelp.hidden=sending || (automatic && marked==='sent') || backgroundDelivery==='accepted';
-    save.hidden=Boolean(backgroundDelivery) || !personalChat() || !confirmedText(r) || Boolean(marked);
-    save.className=save.hidden || preferOfficial?'secondary':'primary';
-    open.className=(save.hidden || preferOfficial) && marked!=='sent'?'primary':'secondary';
-    explanation.hidden=row.hidden || save.hidden;
-    if(sending) notice(message,'LINEに申込控えを送信しています。');
-    else if(marked==='sent' || backgroundDelivery==='accepted') notice(message,'会場の公式LINEのトークに控えを残しました。');
-    else if(marked==='started') notice(message,'送信結果を確認できませんでした。会場の公式LINEのトークをご確認ください。');
-  };
   const owner=user,view=receiptView;
   const current=()=>user===owner && decodedUser()===owner && view===receiptView && !el('saved').hidden;
   open.onclick=async()=>{
@@ -683,55 +647,10 @@ function receiptActions(detail,r,automatic,backgroundDelivery) {
     }
     finally{open.disabled=false;open.removeAttribute('aria-busy');}
   };
-  save.onclick=async()=>{
-    if(!current() || !personalChat() || !confirmedText(r) || save.disabled || activeReceipts.has(r.id) || deliveredState(r.id)) return;
-    activeReceipts.add(r.id);save.disabled=true;save.setAttribute('aria-busy','true');display();
-    const focus=receiptFocus,start=performance.now();
-    let posting=false;
-    const valid=()=>current() && focus===receiptFocus && !document.hidden && personalChat() && performance.now()-start<18000;
-    try{
-      const permission=await chatTimeout(client.permission.query('chat_message.write'));
-      if(permission?.state!=='granted'||!valid()) throw Error('unverified');
-      const proof=await chatTimeout(api('chat-proof',{receiptId:r.id}));
-      if(!valid() || !/^[a-f0-9]{32}$/.test(proof.challenge) || proof.keyword!=='グランドフェス トーク確認 '+proof.challenge) throw Error('unverified');
-      await chatTimeout(client.sendMessages([{type:'text',text:proof.keyword}]));
-      let verified=false;
-      for(const ms of [0,300,600,1000,1500,2200]){
-        if(ms) await sleep(ms);
-        if(!valid()) break;
-        const response=await chatTimeout(api('chat-proof',{receiptId:r.id,challenge:proof.challenge}));
-        if(response.verified===true){verified=true;break;}
-      }
-      if(!valid() || !verified || deliveredState(r.id)) throw Error('unverified');
-      async function postReceipt(){
-        if(!valid() || deliveredState(r.id)) return;
-        posting=true;
-        // Delivery after an SDK timeout is ambiguous: never repeat the receipt automatically.
-        markDelivery(r.id,'started');await chatTimeout(client.sendMessages([{type:'text',text:r.text}]));
-        markDelivery(r.id,'sent');
-      }
-      // Browsers supporting Web Locks also coordinate separate tabs on the same device.
-      if(window.navigator?.locks) await window.navigator.locks.request(receiptKey(r.id),{ifAvailable:true},lock=>{
-        if(!lock) throw Error('busy');
-        return postReceipt();
-      });
-      else await postReceipt();
-    }catch(_){
-      if(current() && !posting) {
-        preferOfficial=true;
-        notice(message,'このトークに控えを送れませんでした。「会場の公式LINEで控えを受け取る」をお使いください。');
-      }
-    }finally{
-      activeReceipts.delete(r.id);save.disabled=false;save.removeAttribute('aria-busy');
-      if(current()) display();
-    }
-  };
-  message.hidden=true;display();row.append(save,open);detail.append(row,explanation,message,venueHelp);
-  return save.onclick;
+  row.append(open);detail.append(row,message,venueHelp);
 }
-function showAccepted(data,preserveDraft=false,sendId,backgroundId) {
+function showAccepted(data,preserveDraft=false) {
   receiptView++;
-  sendOnConfirmation=undefined;
   clearTimeout(receiptTimer);
   additional = false;
   pending = undefined;
@@ -743,16 +662,12 @@ function showAccepted(data,preserveDraft=false,sendId,backgroundId) {
   const selected = records.find(r=>r.id===data.receipt?.id) || data.receipt;
   const history = selected ? [selected,...records.filter(r=>r.id!==selected.id)] : records;
   el('history').replaceChildren();
-  let sendSelected;
   for (const [i, receipt] of history.entries()) {
     const detail = document.createElement('details');
     const summary = document.createElement('summary');
     summary.textContent = [receipt.children?.map(child=>child.name).join('・'),'受付番号 '+receipt.id].filter(Boolean).join('　');
     detail.append(summary);
-    const automatic=i===0 && receipt.id===sendId;
-    const backgroundDelivery=receipt.id===backgroundId ? data.delivery||'available' : undefined;
-    const send=receiptActions(detail,receipt,automatic,backgroundDelivery);
-    if(automatic) sendSelected=send;
+    receiptActions(detail,receipt);
     const event = document.createElement('p');
     event.textContent = [receipt.event,receipt.hours].filter(Boolean).join('　');
     detail.append(event);
@@ -774,7 +689,6 @@ function showAccepted(data,preserveDraft=false,sendId,backgroundId) {
   if(newlyConfirmed) el('receiptHeading').focus();
   status('');
   el('saved').scrollIntoView({block:'start'});
-  return sendSelected?.();
 }
 el('addOrder').onclick = async () => {
   if (settings.window.state !== 'open' || windowState()!=='open') { await load(); return; }
@@ -956,8 +870,7 @@ function closeParkingConfirmation() {
 el('parkingBack').onclick=()=>{closeParkingConfirmation();el('confirm').focus();};
 el('parkingSubmit').onclick=()=>{
   if(!el('parkingDialog').open) return;
-  const chat=personalChat() ? {owner:user,focus:receiptFocus} : undefined;
-  closeParkingConfirmation();return confirmOrder(chat);
+  closeParkingConfirmation();return confirmOrder();
 };
 el('confirm').onclick=openParkingConfirmation;
 
@@ -982,11 +895,13 @@ function showReview(o) {
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('reviewHeading').focus(); el('review').scrollIntoView({block:'start'});
   prepareBackgroundReply(o);
 }
-let replyDraft;
+// Each open page owns one editor, including tabs duplicated from the same session storage.
+const editor=hex(crypto.getRandomValues(new Uint8Array(16)));
+let replyDraft,revision=0;
 function prepareBackgroundReply(input) {
   replyDraft=undefined;
   if(!personalChat() || !user || user!==decodedUser() || readSent()) return;
-  const draft={input,owner:user};
+  const draft={input,owner:user,revision:++revision};
   replyDraft=draft;
   draft.ready=chatTimeout((async()=>{
     if((await client.permission.query('chat_message.write'))?.state!=='granted') return;
@@ -995,8 +910,9 @@ function prepareBackgroundReply(input) {
     const hash=await fingerprint(input);
     if(replyDraft!==draft) return;
     const identityProof=await getProof();
-    const info=await request('prepare-order',{user:draft.owner,identityProof,code,order:input,additional,venueLink});
-    if(!draft.finished && info.code===code && info.until>now()) {
+    if(replyDraft!==draft || draft.finished) return;
+    const info=await request('prepare-order',{user:draft.owner,identityProof,editor,revision:draft.revision,code,order:input,additional,venueLink});
+    if(replyDraft===draft && !draft.finished && info.code===code && info.until>now()) {
       draft.intent={code,at:Date.now(),hash,scoped:true};
       draft.until=info.until;
     }
@@ -1004,8 +920,7 @@ function prepareBackgroundReply(input) {
 }
 function signalReply(draft) {
   if(!draft.signal) {
-    const eventName=rehearsal?'グランドフェステスト':'グランドフェス';
-    const text=eventName+' 申込受付\n照合番号 '+draft.intent.code+'\n控えが届かない場合は、会場の公式LINEで「'+eventName+'控え」と送ってください。';
+    const text=rehearsal?'グランドフェステストに申し込みました':'グランドフェスに申し込みました';
     try {draft.signal=chatTimeout(client.sendMessages([{type:'text',text}])).then(()=>true,()=>false);}
     catch(_){draft.signal=Promise.resolve(false);}
   }
@@ -1022,7 +937,13 @@ function restoreInputs(o) {
   el('contactPhone').value = o.phone || '';
   el('arena').value=String(o.extra.arena); el('festival').value=String(o.extra.festival); el('parking').checked=o.parking; refresh();
 }
-el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
+function discardReplyDraft() {
+  if(!replyDraft) return;
+  replyDraft=undefined;
+  // A later revision wins even if a previous prepare request arrives after this one.
+  void api('prepare-order',{editor,revision:++revision,discard:true}).catch(()=>{});
+}
+el('edit').onclick = () => { discardReplyDraft();el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
 function sentStorageKey(){
   const account=user||decodedUser()||window.liff?.getDecodedIDToken?.()?.sub;
   return account ? 'gf27-sent:'+scope+':'+account : null;
@@ -1061,9 +982,8 @@ async function confirmedDetails(sent,state) {
   if(state.id && state.id!==data.receipt?.id) throw Error('fes_no_receipt');
   return data;
 }
-function showSubmitted(sent,consent) {
+function showSubmitted(sent) {
   clearTimeout(receiptTimer);
-  sendOnConfirmation=consent;
   sentConfirmation=sent;
   forgetInput();
   pending=legacyDraft=additionalDraft=undefined;
@@ -1078,7 +998,7 @@ function showSubmitted(sent,consent) {
 }
 function receiptCheckLimit() {
   // Give a foreground LINE submission time to receive its receipt even during the opening rush.
-  return sendOnConfirmation ? 10 : grace.length;
+  return grace.length;
 }
 function scheduleReceipt(sent,index) {
   nextReceiptCheck=index;
@@ -1087,7 +1007,7 @@ function scheduleReceipt(sent,index) {
     if(sentConfirmation===sent && !document.hidden) void checkSubmittedReceipt(index+1);
   },grace[Math.min(index,grace.length-1)]);
 }
-async function confirmOrder(consent) {
+async function confirmOrder() {
   if(submitting || !pending || sentConfirmation || !ready) return;
   submitting=true;
   el('confirm').disabled=el('edit').disabled=true;el('confirm').setAttribute('aria-busy','true');
@@ -1119,14 +1039,11 @@ async function confirmOrder(consent) {
     const sent={...intent,code:result.code,legacy:result.legacy===true,replyRequested:Boolean(signal && await signal && intent.code===result.code && !result.legacy),
       ...(result.state==='confirmed' && result.id ? {acceptedId:result.id}: {})};
     rememberSent(sent);
-    // A duplicate can refer to an older sibling. Only a new pending submission
-    // for this click may carry the non-persisted request to send its receipt.
-    const newPending=result.state==='pending' && (sent.code===intent.code || sent.legacy);
-    showSubmitted(sent,!signal && consent && newPending ? {...consent,code:sent.code} : undefined);
+    showSubmitted(sent);
   }catch(error){status(friendly(error),true);}
   finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
-el('toChat').onclick=el('backToChat').onclick=()=>{receiptFocus++;sendOnConfirmation=undefined;client.closeWindow();};
+el('toChat').onclick=el('backToChat').onclick=()=>client.closeWindow();
 async function checkSubmittedReceipt(next=nextReceiptCheck) {
   const sent=sentConfirmation;
   if(!sent || el('checkReceipt').disabled) return;
@@ -1137,14 +1054,7 @@ async function checkSubmittedReceipt(next=nextReceiptCheck) {
     if(state.state==='rejected') throw Error(state.reason);
     if(state.state!=='confirmed' && !(sent.legacy||state.legacy)) throw Error('fes_no_receipt');
     const data=await confirmedDetails(sent,state);
-    if(sentConfirmation===sent) {
-      const consent=sendOnConfirmation;
-      const canSend=consent && consent.owner===user && consent.owner===decodedUser() &&
-        consent.focus===receiptFocus && !document.hidden && personalChat() &&
-        state.state==='confirmed' && consent.code===state.code && sent.code===state.code &&
-        state.id===data.receipt?.id && !settings.history?.some(r=>r.id===state.id);
-      await showAccepted(data,false,canSend ? state.id : undefined,sent.replyRequested ? state.id : undefined);
-    }
+    if(sentConfirmation===sent) showAccepted(data);
   }catch(error){
     if(sentConfirmation!==sent) return;
     if(error.message==='fes_child_registered'){rememberSent(null);sentConfirmation=null;await load();return;}
