@@ -190,3 +190,20 @@ it('reads a complete sibling history only when every confirmed receipt still bel
   expect(await store.cachedReceipts(uid,venue,ids[1],false)).toBeNull();
   await runInDurableObject(store,async(_,s)=>expect((await s.storage.list({prefix:'receipt:'})).size).toBe(0));
 });
+it('a failed ledger mark waits, the next registration receives priority, and accumulated marks flush once in a group',async()=>{
+  const store=stub(),clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  const groups=Array.from({length:32},(_,i)=>({marks:[{id:'GF27-'+String(i+1).padStart(3,'0'),route:'b/tsuruse',retryKey:'key'+i,transport:'reply-only'}]}));
+  const marks=[];let fail=true;
+  origin.mockImplementation(async(_,opts)=>{
+    const p=JSON.parse(opts.body);
+    if(p.source==='grand_fes_intake_seed')return Response.json({ok:true,owners:[],lastNumber:32});
+    if(p.source==='grand_fes_confirm_batch')return Response.json(confirmed(p.entries,32));
+    marks.push(p.entries.length);if(fail)throw Error('marks unavailable');
+    return Response.json({ok:true,receipts:p.entries});
+  });
+  await store.queueSentMarks(groups);await runDurableObjectAlarm(store);expect(marks).toEqual([32]);
+  clock.mockReturnValue(at+1000);await store.accept(id(33),order(33),false,at+1000);
+  await runDurableObjectAlarm(store);expect((await store.state(id(33),code(33))).id).toBe('GF27-033');
+  expect((await store.health()).markBacklog).toBe(32);fail=false;clock.mockReturnValue(at+40000);
+  await runDurableObjectAlarm(store);expect(marks).toEqual([32,32]);expect((await store.health()).markBacklog).toBe(0);
+});
