@@ -22,17 +22,15 @@ had no reliable retry.
 4. After 100 attempts (about 8 hours) the message moves to `prospect-line-webhook-events-dlq`.
 
 At-least-once delivery is safe: GAS skips events whose `webhookEventId` already exists in the
-intake sheet. GAS does not use `replyToken`, so queue latency does not affect any reply.
+intake sheet. The dedicated tournament receipt worker can reply to an eligible signed keyword
+within 50 seconds of the event.
 
 ## Configuration
 
-GRAND FES final confirmations from verified LIFF logins and signed venue chats are committed in batches of up to ten.
-GAS assigns the reception number and parking under the same lock used by Google Forms. The consumer
-acknowledges the envelope after the ledger commit and a durable handoff to `prospect-grand-fes-receipts`.
-Its independent consumer reads the confirmed rows, pushes from each venue with the saved LINE retry key,
-and marks only accepted pushes. Both consumers use the existing dead-letter queue. To investigate
-a pending registration, check the matching production or staff ledger first, then the receipt status.
-The staff participant view reads only `GRAND FES 2027 LINE実機テスト`.
+GRAND FES uses a dedicated durable intake for new LIFF orders. Its alarm commits up to 20 families
+per call and hands committed receipt references to `prospect-grand-fes-receipts`. Older open
+pages and signed venue confirmations retain the ten-item webhook batch. The live and staff
+views use separate event ledgers. See [大会受付の運用](grand-fes-intake.md) for monitoring and recovery.
 
 A forwarded link works without posting to the family chat. The authenticated submitter owns the
 order. A unique practice-school match is marked 練習校照合 in the ledger; an unknown school stays
