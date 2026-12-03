@@ -7,6 +7,7 @@ import {Window} from 'happy-dom';
 const html=await readFile(new URL('../src/grand-fes.html',import.meta.url),'utf8');
 const script=html.match(/<script>\s*('use strict';[\s\S]+?)<\/script>/)[1];
 const code='a'.repeat(32);
+const venueQuery='&v=bdbbe49665b70c98';
 const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',gender:'女',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
 function fixture({resume=false,failConfirm=false,context='utou',query='',form={},receiptResult,init=async()=>{},
@@ -84,7 +85,7 @@ function submitReviewed(f) {
   return f.get('parkingSubmit').onclick();
 }
 test('下書きと駐車場確認では送信せず、最後のボタンで同じ申込番号のLINE合図と受付処理が始まる',async()=>{
-  const f=fixture({background:true});
+  const f=fixture({background:true,query:venueQuery});
   await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
   f.get('entry').onsubmit({preventDefault(){}});
   await f.run('replyDraft.ready');
@@ -252,7 +253,7 @@ test('非表示中は照会を休み、復帰時はすぐ重複なく状態確�
 test('確定後は自動送信済みと案内せず、受付番号ごとの受取と公式トークでのキーワード送信を案内する',async()=>{
   const f=fixture();await f.run('load()');
   assert.equal(f.calls[0][0],'state');assert.equal(f.calls[0][1].user,'fixture');
-  const receipt={id:'TEST-GF27-001'};
+  const receipt={id:'TEST-GF27-001',canReceiveInVenue:true};
   f.run('showAccepted('+JSON.stringify({receipt,delivery:'accepted'})+')');
   assert.equal(f.get('saved').hidden,false);
   assert.match(f.get('saved').textContent,/受付番号 TEST-GF27-001/);
@@ -505,7 +506,7 @@ test('通信失敗後に内容を変えたら以前の番号を照会し、未�
 });
 
 function confirmedReceipt(id='TEST-GF27-001') {
-  return {id,children:input.children,sections:[{title:'会場の駐車場',value:'1台確保',lines:[]}],parking:'確保',
+  return {id,canReceiveInVenue:true,children:input.children,sections:[{title:'会場の駐車場',value:'1台確保',lines:[]}],parking:'確保',
     text:'【GRAND FES 2027　実機テスト控え】\n受付番号　'+id+'\n見本 花\n駐車場を1台確保しました。'};
 }
 function receiptFixture(receipts,options={}) {
@@ -544,7 +545,7 @@ test('本番・実機テストの個人トークで最終確定から最大1行�
     ['utou','prompt',true],['utou','denied',true],['group','granted',true],
     ['room','granted',true],['external','granted',true],['unavailable','granted',true]
   ]){
-    const f=fixture({context,permission,testMode,background:true,
+    const f=fixture({context,permission,testMode,background:true,query:venueQuery,
       ...(!testMode && {at:Date.parse('2026-12-20T12:01:00+09:00')})});
     await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
     f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft?.ready');
@@ -557,7 +558,7 @@ test('本番・実機テストの個人トークで最終確定から最大1行�
 test('編集すると古い下書きを破棄し、同じページで新しい版を預ける。別の端末の編集IDは別',async()=>{
   const editors=[];
   for(let i=0;i<2;i++){
-    const f=fixture({background:true});await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
+    const f=fixture({background:true,query:venueQuery});await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
     f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft.ready');
     f.get('edit').click();f.get('children').querySelector('[name=child]').value='変更後';
     f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft.ready');
@@ -589,7 +590,7 @@ test('追加申込では今回の受付番号を確認し、過去の控えや�
 test('SDK投稿が未応答でも保存後2秒以内に完了表示し、後着の投稿結果は今回の画面だけに反映する',async t=>{
   for(const outcome of ['success','failure','previous']){
     const sdk=Promise.withResolvers();
-    const f=fixture({background:true,onSend:()=>sdk.promise});
+    const f=fixture({background:true,query:venueQuery,onSend:()=>sdk.promise});
     await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
     f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft.ready');
     const started=performance.now();f.get('confirm').click();
@@ -607,5 +608,23 @@ test('SDK投稿が未応答でも保存後2秒以内に完了表示し、後着�
       assert.equal(f.get('submittedInfo').textContent.includes('控えがトークに届きます'),outcome==='success');
       assert.equal(f.messages.length,1);
     } finally {clearTimeout(deadline);sdk.resolve();}
+  }
+});
+
+test('会場URLなしでは確認案内・自動投稿を出さず、確定後は受付ごとの会場判定に従う',async()=>{
+  for(const query of ['',venueQuery,'&v=invalid']){
+    const f=fixture({query,background:true});await f.run('load()');f.run('restoreInputs('+JSON.stringify(input)+')');
+    f.get('entry').onsubmit({preventDefault(){}});await f.run('replyDraft?.ready');
+    const known=query===venueQuery;
+    assert.equal(f.get('confirmHelp').hidden,!known);
+    const done=submitReviewed(f);f.draft.resolve();await done;assert.equal(f.messages.length,known?1:0);
+    assert.equal(f.get('submittedInfo').textContent.includes('トークに届きます'),known);
+    const receipts=[{id:'TEST-GF27-001',canReceiveInVenue:false},{id:'TEST-GF27-002',canReceiveInVenue:true},
+      {id:'TEST-GF27-003'}]; // v61 response has no route flag.
+    f.run('showAccepted('+JSON.stringify({history:receipts})+')');
+    const details=[...f.get('history').querySelectorAll('details')];
+    assert.deepEqual(details.map(d=>Boolean(d.querySelector('button'))),[false,true,known]);
+    assert.ok(details.every((d,i)=>d.textContent.includes(receipts[i].id)));
+    assert.equal(f.calls.some(([a])=>a==='chat-proof'),false);
   }
 });
