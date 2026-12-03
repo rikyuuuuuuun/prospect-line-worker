@@ -322,15 +322,18 @@ async function separateFesEvents_(ctx,env,routeKey,body) {
   const {grandFesKeyword,validKeywordJob}=await import('./grand-fes-queue.js');
   const other=[],mirrored=[];
   for(const event of envelope.events) {
-    if(event?.message?.text?.startsWith?.('グランドフェス') && event.message.text.includes('申込受付\n照合番号 ')) {
+    let lookupEvent=event;
+    if(/^グランドフェス(?:テスト)?に申し込みました$/.test(event?.message?.text)) {
       const {acceptReplySignal}=await import('./grand-fes-background-reply.js');
-      if(await acceptReplySignal(ctx,routeKey,event)) continue;
+      const signal=await acceptReplySignal(ctx,routeKey,event);
+      if(signal==='handled') continue;
+      if(signal==='keyword') lookupEvent={...event,message:{...event.message,text:event.message.text.replace('に申し込みました','控え')}};
     }
     if(await acceptGrandFesChatProof_(event,routeKey,ctx)) continue;
     const text=event?.message?.text;
     if(event?.type==='message' && event.message.type==='text' && typeof text==='string' &&
       /^【GRAND FES 2027　(?:申込控え|実機テスト控え)】\r?\n/.test(text)) continue;
-    const keyword=grandFesKeyword(routeKey,[event]);
+    const keyword=grandFesKeyword(routeKey,[lookupEvent]);
     if(keyword) {
       // A delayed envelope is also removed here: never forward it to a legacy paid sender.
       if(validKeywordJob(keyword,ROUTES) && Date.now()>=keyword.at && Date.now()-keyword.at<50000 && env.GRAND_FES_RECEIPTS) {
