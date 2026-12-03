@@ -913,23 +913,54 @@ function showReview(o) {
 // Each open page owns one editor, including tabs duplicated from the same session storage.
 const editor=hex(crypto.getRandomValues(new Uint8Array(16)));
 let replyDraft,revision=0;
+function withDraftLock(key,callback) {
+  return window.navigator?.locks ? window.navigator.locks.request(key,callback) : callback();
+}
+function draftRef(draft) {return {editor,revision:draft.revision,until:Date.now()+15*60000};}
+function sameReview(record,draft) {return record?.editor===editor && record.revision===draft.revision;}
+function readReview(key) {return JSON.parse(window.localStorage.getItem(key));}
+function claimReview(draft) {
+  if(draft!==replyDraft || draft.finished) return;
+  try {
+    const prev=readReview(draft.key);
+    // Carry unfinished discards forward if another tab takes over during the request.
+    const discard=(prev?.discard||[]).filter(ref=>ref.until>Date.now() && ref.editor!==editor);
+    if(prev?.editor!==editor && prev?.until>Date.now()) {
+      discard.push({editor:prev.editor,revision:prev.revision,until:prev.until});
+    }
+    window.localStorage.setItem(draft.key,JSON.stringify({...draftRef(draft),discard}));
+    draft.tracked=true;draft.discard=discard;
+  } catch(_) {draft.tracked=false;}
+}
+function ownsReview(draft) {
+  if(!draft.tracked) return true;
+  try{return sameReview(readReview(draft.key),draft);}catch(_){return false;}
+}
 function prepareBackgroundReply(input) {
   replyDraft=undefined;
   if(!hasVenueLink || !personalChat() || !user || user!==decodedUser() || readSent()) return;
-  const draft={input,owner:user,revision:++revision};
+  const draft={input,owner:user,revision:++revision,key:'gf27-review:'+scope+':'+user};
   replyDraft=draft;
   draft.ready=chatTimeout((async()=>{
     if((await client.permission.query('chat_message.write'))?.state!=='granted') return;
+    await withDraftLock(draft.key,()=>claimReview(draft));
     const resumable=legacyDraft && legacyDraft.until>now() && legacyDraft.additional===additional && legacyDraft.input===JSON.stringify(input);
     const code=resumable ? legacyDraft.code : hex(crypto.getRandomValues(new Uint8Array(16)));
     const hash=await fingerprint(input);
     if(replyDraft!==draft) return;
     const identityProof=await getProof();
-    if(replyDraft!==draft || draft.finished) return;
+    if(replyDraft!==draft || draft.finished || !ownsReview(draft)) return;
+    await Promise.all((draft.discard||[]).map(ref=>request('prepare-order',{
+      user:draft.owner,identityProof,editor:ref.editor,revision:ref.revision+1,discard:true
+    })));
+    if(replyDraft!==draft || draft.finished || !ownsReview(draft)) return;
     const info=await request('prepare-order',{user:draft.owner,identityProof,editor,revision:draft.revision,code,order:input,additional,venueLink});
-    if(replyDraft===draft && !draft.finished && info.code===code && info.until>now()) {
+    if(replyDraft===draft && !draft.finished && info.code===code && info.until>now() && ownsReview(draft)) {
       draft.intent={code,at:Date.now(),hash,scoped:true};
       draft.until=info.until;
+      if(draft.tracked) await withDraftLock(draft.key,()=>{
+        if(ownsReview(draft)) window.localStorage.setItem(draft.key,JSON.stringify(draftRef(draft)));
+      });
     }
   })(),6000).catch(()=>{}).finally(()=>{draft.finished=true;});
 }
@@ -940,6 +971,22 @@ function signalReply(draft) {
     catch(_){draft.signal=Promise.resolve(false);}
   }
   return draft.signal;
+}
+function signalCurrentDraft(draft) {
+  const post=()=>{
+    if(!ownsReview(draft)) return false;
+    const posted=signalReply(draft);
+    // A dispatched marker may reach the webhook after this page closes. A reopened
+    // page must leave that draft intact, even while the SDK response is pending.
+    if(draft.tracked) {
+      try{window.localStorage.removeItem(draft.key);}catch(_){}
+    }
+    return posted;
+  };
+  if(!draft.tracked || !window.navigator?.locks) return post();
+  // Release the origin lock after invoking the SDK, without waiting for LINE.
+  return window.navigator.locks.request(draft.key,{ifAvailable:true},lock=>({posted:lock && post()}))
+    .then(result=>result.posted||false,()=>false);
 }
 function restoreInputs(o) {
   el('children').replaceChildren();
@@ -1051,7 +1098,7 @@ async function confirmOrder() {
     edited=true;saveInput();rememberSent(intent);
     // Both requests start from the final tap. The signed LINE event can submit the
     // prepared order on its own if the in-app browser closes before the HTTP POST.
-    const signal=staged && intent.code===draft.intent.code && personalChat() && !document.hidden ? signalReply(draft) : null;
+    const signal=staged && intent.code===draft.intent.code && personalChat() && !document.hidden ? signalCurrentDraft(draft) : null;
     const result=await api('order',{code:intent.code,order:input,additional,venueLink});
     if(result.state==='rejected') throw Error(result.reason);
     if(!['pending','review','confirmed'].includes(result.state) || !/^[a-f0-9]{32}$/.test(result.code)) throw Error('fes_unavailable');
