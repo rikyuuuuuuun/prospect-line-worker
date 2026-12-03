@@ -114,6 +114,47 @@ export class GrandFesIntake extends DurableObject {
   async forgetReceipts(ids) {
     await this.ctx.storage.transaction(async tx=>{for(const id of ids) await forgetReceipt(tx,id);});
   }
+  async queueSentMarks(groups) {
+    const now=Date.now();
+    return this.ctx.storage.transaction(async tx=>{
+      for(const {eventKey,marks} of groups) {
+        for(const m of marks) {
+          if(!/^(?:TEST-)?GF27-(?:\d{3}|[0-9A-F]{8}-[0-9A-F]{4})$/.test(m.id) || m.transport!=='reply-only' ||
+             typeof m.route!=='string' || typeof m.retryKey!=='string') throw Error('fes_input');
+          await forgetReceipt(tx,m.id);
+          await tx.put('mark:'+m.id,m);
+        }
+        if(eventKey) await tx.put('receipt-event:'+eventKey,'done');
+      }
+      const alarm=await tx.getAlarm();
+      if(alarm===null||alarm>now+2000) await tx.setAlarm(now+2000);
+    });
+  }
+  async flushMarks() {
+    const storage=this.ctx.storage,now=Date.now();
+    const due=await storage.get('mark-retry-at')||0;
+    if(now<due || (await storage.list({prefix:'pending:',limit:1})).size) return;
+    let marks=[...(await storage.list({prefix:'mark:',limit:this.smallMarksUntil>now?10:50})).values()];
+    if(!marks.length) return;
+    const mark=entries=>fesGas(this.env,null,JSON.stringify({source:'grand_fes_receipts_mark',entries}));
+    try {
+      let result=await mark(marks);
+      if(marks.length>10 && result?.ok===false && result.message==='fes_input') {
+        this.smallMarksUntil=now+60000;
+        if((await storage.list({prefix:'pending:',limit:1})).size) return;
+        marks=marks.slice(0,10);result=await mark(marks);
+      }
+      if(!result?.ok||!Array.isArray(result.receipts)) throw Error('fes_mark_retry');
+      const saved=new Set(result.receipts.map(r=>r.id));
+      await storage.transaction(async tx=>{
+        for(const m of marks) if(saved.has(m.id)) await tx.delete('mark:'+m.id);
+        if(marks.some(m=>!saved.has(m.id))) await tx.put('mark-retry-at',Date.now()+30000);
+        else await tx.delete('mark-retry-at');
+      });
+    } catch {
+      await storage.put('mark-retry-at',Date.now()+30000);
+    }
+  }
   async noteLegacy(user,id,code) {
     if(!/^U[\da-f]{32}$/i.test(user)||!/^(?:TEST-)?GF27-\d{3}$/.test(id)) return;
     const owner=await this.digest('owner:'+user);
@@ -268,9 +309,9 @@ export class GrandFesIntake extends DurableObject {
       await txn.put(ownerKey,[...list,code]);
       for(const child of children) await txn.put('child:'+child,code);
       await txn.put('pending:'+seqKey(seq),code);
-      await txn.put('meta',{...meta,seq,at,pending:meta.pending+1});
-      // An existing retry alarm must not be postponed by the arrival of another family.
-      if(await txn.getAlarm()===null) await txn.setAlarm(Date.now()+300);
+      await txn.put('meta',{...meta,seq,at,pending:meta.pending+1,lastArrival:Date.now()});
+      const alarm=await txn.getAlarm();
+      if(alarm===null || (!meta.pending && alarm>Date.now()+300)) await txn.setAlarm(Date.now()+300);
       return publicState(record);
     });
     telemetry('intake',result.state,1,receivedAt);
@@ -358,6 +399,9 @@ export class GrandFesIntake extends DurableObject {
         });
         telemetry('ledger','processed',batch.length,start,{waitMs:start-batch[0].at});
       }
+      // Let a burst of confirmations finish before taking the shared GAS write lock for delivery marks.
+      const quietAt=((await storage.get('meta'))?.lastArrival||0)+10000;
+      if(!pending.size && Date.now()>=quietAt) await this.flushMarks();
       const delivery=await storage.list({prefix:'delivery:',limit:20});
       // The ledger commit already succeeded. Old unsent push intents are retired locally.
       if(delivery.size) await storage.delete([...delivery.keys()]);
@@ -369,7 +413,11 @@ export class GrandFesIntake extends DurableObject {
         else if((await txn.list({prefix:'delivery:',limit:1})).size) await txn.setAlarm(Date.now()+1);
         else {
           const first=(await txn.list({prefix:'expiry:',limit:1})).keys().next().value;
-          if(first) await txn.setAlarm(Number(first.slice(7,20)));else await txn.deleteAlarm();
+          let due=first?Number(first.slice(7,20)):Infinity;
+          if((await txn.list({prefix:'mark:',limit:1})).size) {
+            due=Math.min(due,Math.max(Date.now()+1,(meta?.lastArrival||0)+10000,await txn.get('mark-retry-at')||0));
+          }
+          if(Number.isFinite(due)) await txn.setAlarm(due);else await txn.deleteAlarm();
         }
       });
     } catch(_) {

@@ -87,9 +87,8 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   if(Date.now()>=d.until) {await clear();return;}
   if(!event) return;
   if(d.mark) {
-    await store.forgetReceipts([d.mark.id]);
-    const out=await gas(event.route,{source:'grand_fes_receipts_mark',entries:[d.mark]});
-    if(out?.receipts?.some(r=>r.id===d.mark.id)) await clear();
+    await store.queueSentMarks([{marks:[d.mark]}]);
+    await clear();
     return;
   }
   if(d.input && !d.httpOnly) {
@@ -116,6 +115,7 @@ async function finishOne(storage,key,d,intake,gas,send,legacy) {
   }
   d.mark={id:state.id,route:rows[0].ledgerRoute,retryKey:rows[0].ledgerKey,transport:'reply-only'};
   delete d.input;delete event.replyToken;await storage.put(key,d);
+  await store.queueSentMarks([{marks:[d.mark]}]);await clear();
 }
 // Per-owner alarm. Each claimed review retries independently and survives LIFF being closed.
 export async function finishReplyOrder(storage,intake,gas,send,legacy=false) {
