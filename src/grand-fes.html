@@ -108,6 +108,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}.status{ma
 .dialog-actions{display:grid;gap:8px}
 .dialog-actions button{width:100%;min-height:46px}
 
+button[aria-busy="true"]::before{content:"";display:inline-block;width:.85em;height:.85em;margin-inline-end:.55em;vertical-align:-.05em;border:2px solid currentColor;border-inline-end-color:transparent;border-radius:50%;animation:fes-turn .8s linear infinite}@keyframes fes-turn{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){button[aria-busy="true"]::before{animation:none}}
 </style>
 <link rel="preconnect" href="https://static.line-scdn.net">
 </head>
@@ -234,12 +235,56 @@ function now(){return clockOffset+performance.now();}
 function windowState(){
   return rehearsal ? (now()<opensAt?'open':'closed') : now()<opensAt?'before':now()<closesAt?'open':'closed';
 }
-function showRehearsalEntry() {
-  if (!settings) {
-    // Family history is private. The shared parking count loads separately.
-    settings={grades:['年少','年中','年長',...Array.from({length:6},(_,i)=>'小学'+(i+1)+'年生'),
-      ...Array.from({length:3},(_,i)=>'中学'+(i+1)+'年生'),...Array.from({length:3},(_,i)=>'高校'+(i+1)+'年生'),'その他'],
-      maxChildren:6,ticketFees:{arena:5000,festival:5000,none:4000}};
+function storage(name,key,value) {
+  try {
+    const store=window[name];
+    if(value===undefined) return JSON.parse(store.getItem(key));
+    if(value===null) store.removeItem(key);else store.setItem(key,JSON.stringify(value));
+  } catch (_) {}
+  return null;
+}
+function ownDraft(){return 'gf27-input:'+scope+':'+user+':'+(venueLink||'common');}
+function oneRedirect(key) {
+  if(storage('sessionStorage',key) || window.history?.state?.[key]) return false;
+  storage('sessionStorage',key,true);
+  if(storage('sessionStorage',key)) return true;
+  try {
+    window.history.replaceState({...window.history.state,[key]:true},'');
+    return true;
+  } catch (_) {return false;}
+}
+function clearRedirect(key) {
+  storage('sessionStorage',key,null);
+  if(window.history?.state?.[key]){
+    try{const state={...window.history.state};delete state[key];window.history.replaceState(state,'');}catch(_){}
+  }
+}
+function saveInput() {
+  clearTimeout(draftTimer);
+  if(!edited || !el('children').childElementCount) return;
+  const data={at:Date.now(),input:order(),additional};
+  if(user) {
+    storage('localStorage',ownDraft(),data);
+    // The tab copy also survives login redirects when localStorage is blocked.
+    storage('sessionStorage',ownDraft(),data);
+  } else storage('sessionStorage',tabDraft,data);
+}
+function noteEdit() {
+  edited=true;clearTimeout(draftTimer);draftTimer=setTimeout(saveInput,500);
+}
+function forgetInput() {
+  clearTimeout(draftTimer);edited=false;
+  storage('sessionStorage',tabDraft,null);
+  if(user){storage('localStorage',ownDraft(),null);storage('sessionStorage',ownDraft(),null);}
+}
+function restoreDraft(key,isTab) {
+  const draft=storage('sessionStorage',key)||(!isTab && storage('localStorage',key));
+  if(!draft || Date.now()-draft.at>=ttl || !Array.isArray(draft.input?.children) ||
+      !draft.input.children.length || draft.input.children.length>settings.maxChildren) return;
+  restoreInputs(draft.input);edited=true;additional=draft.additional===true;
+}
+function showEntry() {
+  if(!el('children').childElementCount) {
     addChild();
     restoreDraft(tabDraft,true);
     renderParking(settings);
@@ -561,28 +606,11 @@ function updateRehearsalParking(initial=false) {
   })().finally(()=>{parkingRead=undefined;});
   return parkingRead;
 }
-async function updateParking() {
-  if (rehearsal) return updateRehearsalParking();
-  const button = el('parkingUpdate');
-  button.disabled = true;
-  button.textContent = '更新中…';
-  try {
-    const data = await api('form');
-    if (el('entry').hidden) return;
-    if (data.receipt && !additional) { showAccepted(data); return; }
-    if (data.window.state !== 'open') { await load(); return; }
-    settings = data;
-    renderParking(data);
-  } catch (_) {
-    el('parkingError').textContent = '空き状況を更新できませんでした。前回取得した状況を表示しています。';
-    el('parkingError').hidden = false;
-  } finally { button.disabled = false; button.textContent = '空きを更新'; }
-}
-function showAccepted(data) {
+function showAccepted(data,preserveDraft=false) {
   clearTimeout(receiptTimer);
   additional = false;
   pending = undefined;
-  draftRequest = undefined;
+  if(!preserveDraft) forgetInput();
   sentConfirmation = undefined;
   rememberSent(null);
   settings = {...settings,...data};
@@ -606,7 +634,7 @@ function showAccepted(data) {
     detail.open = i === 0;
     el('history').append(detail);
   }
-  el('addOrder').hidden = !history.length || settings.window?.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline);
+  el('addOrder').hidden = !history.length || settings.window?.state !== 'open' || windowState()!=='open';
   el('submitted').hidden = el('entry').hidden = el('review').hidden = el('reload').hidden = true;
   el('saved').hidden = false;
   status('');
@@ -615,7 +643,7 @@ function showAccepted(data) {
   el('saved').scrollIntoView({block:'start'});
 }
 el('addOrder').onclick = async () => {
-  if (settings.window.state !== 'open' || (submitDeadline && Date.now() >= submitDeadline)) { await load(); return; }
+  if (settings.window.state !== 'open' || windowState()!=='open') { await load(); return; }
   additional = true;
   el('children').replaceChildren();
   el('arena').value = el('festival').value = '0';
@@ -632,7 +660,53 @@ el('addOrder').onclick = async () => {
   status('');
   el('children').querySelector('[name=child]').focus();
 };
-el('backToHistory').onclick = () => showAccepted(settings);
+el('backToHistory').onclick = () => {
+  if(edited){additionalDraft=order();saveInput();}
+  showAccepted(settings,edited);
+};
+function paintWindow() {
+  const state=windowState(),prior=lastWindow;
+  lastWindow=state;settings.window={state};
+  clearTimeout(countdownTimer);
+  el('staffNotice').hidden=!rehearsal;
+  if(state==='before') {
+    ready=false;el('submitted').hidden=true;
+    showCountdown(opensAt,now());
+  } else {
+    el('waiting').hidden=true;
+    if(state==='open') showEntry();
+    else {
+      el('entry').hidden=el('review').hidden=true;
+      if(el('saved').hidden && el('submitted').hidden) status('大会の申し込みは締め切りました。');
+    }
+  }
+  if(prior && prior!==state && !loading) void load();
+}
+function login(manual=false) {
+  saveInput();
+  status('LINEにログインしてお申し込みください。');
+  el('reload').textContent='LINEログインをやり直す';el('reload').hidden=false;
+  if(manual||oneRedirect('gf27-login:'+scope)) client.login({redirectUri:location.href});
+}
+function restoreLegacy(data) {
+  const draft=data.resumeDraft;
+  const original=data.pendingVenueOrder||draft?.order;
+  if(!original || edited || windowState()!=='open') return false;
+  restoreInputs(original);edited=true;
+  const missingGender=original.children.some(c=>!c.gender);
+  const missingPhoneOrQty=!original.phone || Math.max(original.extra.arena,original.extra.festival)>10;
+  if(data.pendingVenueOrder || original.venueOnly || missingGender || missingPhoneOrQty ||
+      (draft?.venueLink||null)!==(venueLink||null)) {
+    status(data.pendingVenueOrder?'前回の入力を表示しました。内容を確認してお申し込みください。':
+      missingGender?'前回の入力を表示しました。お子さまごとに性別を選んでください。':
+      missingPhoneOrQty?'前回の入力を表示しました。当日の連絡先と追加タオルの枚数をご確認ください。':'前回の入力を表示しました。今回申し込む内容をご確認ください。');
+  } else {
+    showReview(order());
+    legacyDraft={code:draft.confirmationCode,input:JSON.stringify(order()),additional,until:now()+draft.remainingMs};
+    status('前回の入力内容を表示しました。内容を確認して送信してください。');
+  }
+  return true;
+}
 async function load() {
   paintWindow();void correctTime();
   if(loading) return;
@@ -752,13 +826,12 @@ el('parkingSubmit').onclick=()=>{
 };
 el('confirm').onclick=openParkingConfirmation;
 
-el('entry').addEventListener('input',()=>{if(rehearsal && !rehearsalReady) rehearsalEdited=true;});
-el('entry').oninput = () => { if (el('status').classList.contains('error')) status(''); refresh(); };
-el('entry').onchange = refresh;
-el('add').onclick = () => addChild().querySelector('input').focus();
+el('entry').oninput = () => { noteEdit();if (el('status').classList.contains('error')) status('');refresh(); };
+el('entry').onchange = () => {noteEdit();refresh();};
+el('add').onclick = () => {addChild().querySelector('input').focus();noteEdit();};
 el('entry').onsubmit = event => {
   event.preventDefault();
-  if (rehearsal && !rehearsalReady) return;
+  if (!ready || windowState()!=='open') return;
   const missingGender=el('children').querySelector('select[name=gender]:invalid');
   if(missingGender) { missingGender.reportValidity(); return; }
   const o = order();
@@ -767,14 +840,9 @@ el('entry').onsubmit = event => {
     el('contactPhone').focus(); return;
   }
   if (o.children.some(c => !c.name)) { status(friendly(new Error('fes_input')),true); return; }
-  showReview(o, prepareDraft(o));
+  showReview(o);
 };
-function prepareDraft(o) {
-  // Opening the review only stages an order. The final button authorizes acceptance.
-  return api('submit',o,false,venueLink ? {venueLink} : {}).then(data=>({data}),error=>({error}));
-}
-function showReview(o, preparation, validUntil=Date.now()+2*86400000) {
-  draftRequest = preparation; draftDeadline=validUntil;
+function showReview(o) {
   renderOrderReview(o);
   pending=o; el('entry').hidden=true; el('review').hidden=false; status(''); el('reviewHeading').focus(); el('review').scrollIntoView({block:'start'});
 }
@@ -789,79 +857,106 @@ function restoreInputs(o) {
   el('contactPhone').value = o.phone || '';
   el('arena').value=String(o.extra.arena); el('festival').value=String(o.extra.festival); el('parking').checked=o.parking; refresh();
 }
-el('edit').onclick = () => { draftRequest=undefined; el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
-function sentStorageKey() {
-  const user=liff.getDecodedIDToken?.()?.sub || liff.getContext?.()?.userId;
-  return user ? 'gf27-sent:'+ (rehearsal?'test:':'live:') + user : null;
+el('edit').onclick = () => { el('review').hidden=true; el('entry').hidden=false; el('reload').hidden=true; status(''); el('entry').scrollIntoView({block:'start'}); };
+function sentStorageKey(){
+  const account=user||decodedUser()||window.liff?.getDecodedIDToken?.()?.sub;
+  return account ? 'gf27-sent:'+scope+':'+account : null;
 }
 function rememberSent(sent) {
-  try {
-    const key=sentStorageKey();
-    if (key) { if (sent) localStorage.setItem(key,JSON.stringify(sent)); else localStorage.removeItem(key); }
-  } catch (_) { /* The current page also holds its copy. */ }
+  attempted=sent;
+  const key=sentStorageKey();
+  if(key){storage('localStorage',key,sent);storage('sessionStorage',key,sent);}
 }
 function readSent() {
-  try {
-    const sent=JSON.parse(localStorage.getItem(sentStorageKey()));
-    if (sent && /^[a-f0-9]{32}$/.test(sent.code) && Date.now()-sent.at < 2*86400000) return sent;
-  } catch (_) { /* Storage can be unavailable in LINE. */ }
-  return null;
+  const key=sentStorageKey();
+  const value=attempted||(key && (storage('sessionStorage',key)||storage('localStorage',key)));
+  return value && /^[a-f0-9]{32}$/.test(value.code) && Date.now()-value.at<2*ttl ? value : null;
 }
-async function sendCode(code) {
-  if (submitDeadline && Date.now() >= submitDeadline) throw new Error('fes_closed');
-  const data=await api('confirm',undefined,false,{code,expectVenueChat:false});
-  if (!data.queued) throw new Error('fes_unavailable');
-  const sent={code,at:Date.now(),scoped:true};
-  rememberSent(sent); showSubmitted(sent);
+function hex(bytes){return Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('');}
+async function fingerprint(input) {
+  return hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([input,additional,venueLink]))));
+}
+async function previousAccepted(intent) {
+  const state=await api('state',{code:intent.code});
+  if(state.state==='missing'||state.state==='rejected') return false;
+  if(state.state==='confirmed') showAccepted(await confirmedDetails(intent,state));
+  else showSubmitted(intent);
+  return true;
+}
+async function confirmedDetails(sent,state) {
+  // An old GAS may return an existing receipt without attaching the new request code.
+  const legacyId=(state.legacy || sent.legacy) && (state.id||sent.acceptedId);
+  if(legacyId) {
+    const data=await api('form',{includeHistory:true,separateParking:true});
+    if(!data.history?.some(r=>r.id===legacyId)) throw Error('fes_no_receipt');
+    return data;
+  }
+  return api('receipt',{code:state.code||sent.code,includeHistory:true,separateParking:true});
 }
 function showSubmitted(sent) {
   clearTimeout(receiptTimer);
   sentConfirmation=sent;
+  forgetInput();
+  pending=legacyDraft=additionalDraft=undefined;
+  el('children').replaceChildren();el('reviewChildren').replaceChildren();el('reviewPhone').textContent='';
   el('review').hidden=el('entry').hidden=el('reload').hidden=el('saved').hidden=true;
-  el('submitted').hidden=false; el('sendAgain').hidden=true; el('checkResult').textContent='';
-  status(''); el('submittedTitle').focus(); el('submitted').scrollIntoView({block:'start'});
+  el('submitted').hidden=false;el('sendAgain').hidden=true;el('checkResult').textContent='';
+  status('');el('submittedTitle').focus();el('submitted').scrollIntoView({block:'start'});
+  scheduleReceipt(sent,0);
+}
+function scheduleReceipt(sent,index) {
+  if(index>=grace.length) return;
   receiptTimer=setTimeout(()=>{
-    if (sentConfirmation===sent && !document.hidden) checkSubmittedReceipt(rehearsal);
-  },rehearsal ? 2500 : 10000);
+    if(sentConfirmation===sent && !document.hidden) void checkSubmittedReceipt(index+1);
+  },grace[index]);
 }
 async function confirmOrder() {
-  if (el('confirm').disabled || !pending || sentConfirmation) return;
-  el('confirm').disabled = el('edit').disabled = true;
+  if(submitting || !pending || sentConfirmation || !ready) return;
+  submitting=true;
+  el('confirm').disabled=el('edit').disabled=true;el('confirm').setAttribute('aria-busy','true');
+  const input=pending;
   try {
-    if (submitDeadline && Date.now()>=submitDeadline) throw new Error('fes_closed');
-    if (!draftRequest || Date.now() >= draftDeadline) {
-      draftRequest=prepareDraft(pending); draftDeadline=Date.now()+2*86400000;
+    if(windowState()!=='open') throw Error('fes_closed');
+    const hash=await fingerprint(input);
+    let intent=readSent();
+    if(intent && intent.hash!==hash) {
+      if(await previousAccepted(intent)) return;
+      intent=null;
     }
-    const {data,error}=await draftRequest;
-    if (error) { draftRequest=undefined; throw error; }
-    if (data.receipt) { showAccepted(data); return; }
-    if (!/^[a-f0-9]{32}$/.test(data.confirmationCode || '')) throw new Error('fes_unavailable');
-    await sendCode(data.confirmationCode);
-  }
-  catch(error) { status(friendly(error),true); }
-  finally { el('confirm').disabled=el('edit').disabled=false; }
+    if(!intent) {
+      const unchanged=legacyDraft && legacyDraft.until>now() && legacyDraft.additional===additional && legacyDraft.input===JSON.stringify(input);
+      const code=unchanged?legacyDraft.code:hex(crypto.getRandomValues(new Uint8Array(16)));
+      intent={code,at:Date.now(),hash,scoped:true};
+    }
+    edited=true;saveInput();rememberSent(intent);
+    const result=await api('order',{code:intent.code,order:input,additional,venueLink});
+    if(result.state==='rejected') throw Error(result.reason);
+    if(!['pending','review','confirmed'].includes(result.state) || !/^[a-f0-9]{32}$/.test(result.code)) throw Error('fes_unavailable');
+    const sent={...intent,code:result.code,legacy:result.legacy===true,
+      ...(result.state==='confirmed' && result.id ? {acceptedId:result.id}: {})};
+    rememberSent(sent);
+    showSubmitted(sent);
+  }catch(error){status(friendly(error),true);}
+  finally{submitting=false;el('confirm').disabled=el('edit').disabled=false;el('confirm').removeAttribute('aria-busy');}
 }
-
-el('toChat').onclick=el('backToChat').onclick=()=>liff.closeWindow();
-async function checkSubmittedReceipt(followUp=false) {
+el('toChat').onclick=el('backToChat').onclick=()=>client.closeWindow();
+async function checkSubmittedReceipt(next) {
   const sent=sentConfirmation;
-  if (!sent || el('checkReceipt').disabled) return;
+  if(!sent || el('checkReceipt').disabled) return;
   clearTimeout(receiptTimer);
-  el('checkReceipt').disabled=true; el('checkResult').textContent='受付状況を確認しています…'; el('sendAgain').hidden=true;
+  el('checkReceipt').disabled=true;el('checkResult').textContent='受付状況を確認しています…';el('sendAgain').hidden=true;
   try {
-    const data=await api('receipt',undefined,false,sent.scoped ? {code:sent.code} : {});
-    if (sentConfirmation===sent) showAccepted(data);
-  }
-  catch(error) {
-    if (sentConfirmation!==sent) return;
-    if (error.message === 'fes_child_registered') { await load(); return; }
-    const missing=error.message==='fes_no_receipt';
-    if (missing && followUp) receiptTimer=setTimeout(()=>{
-      if(sentConfirmation===sent && !document.hidden) checkSubmittedReceipt();
-    },7500);
-    el('checkResult').textContent=missing ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
-    el('sendAgain').hidden=!(missing && !sent.venueOnly && Date.now()-sent.at>=60000);
-  } finally { el('checkReceipt').disabled=false; }
+    const state=await api('state',{code:sent.code});
+    if(state.state==='rejected') throw Error(state.reason);
+    if(state.state!=='confirmed' && !(sent.legacy||state.legacy)) throw Error('fes_no_receipt');
+    const data=await confirmedDetails(sent,state);
+    if(sentConfirmation===sent) showAccepted(data);
+  }catch(error){
+    if(sentConfirmation!==sent) return;
+    if(error.message==='fes_child_registered'){rememberSent(null);sentConfirmation=null;await load();return;}
+    el('checkResult').textContent=error.message==='fes_no_receipt' ? '受付番号はまだ発行されていません。会場の公式LINEで控えをご確認ください。' : friendly(error);
+    if(Number.isInteger(next)) scheduleReceipt(sent,next);
+  }finally{el('checkReceipt').disabled=false;}
 }
 el('checkReceipt').onclick=()=>checkSubmittedReceipt();
 el('parkingUpdate').onclick=()=>updateParking();
