@@ -151,3 +151,17 @@ it('a transient error reaches review after two retries; a blocked successor reta
   expect((await s.state(id(1),code(1))).state).toBe('confirmed');
   expect((await s.health()).review).toBe(0);
 });
+
+it('older GAS can reject 50 before writing: the first 20 and later admissions drain in their original order',async()=>{
+  const store=stub(),attempts=[],saved=[];
+  const clock=vi.spyOn(Date,'now').mockReturnValue(at);
+  for(let i=1;i<=51;i++) await store.accept(id(i),order(i),false,at+i);
+  onBatch=entries=>{
+    attempts.push(entries.length);
+    if(entries.length>20) return Response.json({ok:false,message:'fes_input'});
+    const out=confirmed(entries,saved.length);saved.push(...entries.map(e=>e.code));return Response.json(out);
+  };
+  for(let i=0;i<3;i++) {clock.mockReturnValue(at+400+i*100);await runDurableObjectAlarm(store);}
+  expect(attempts).toEqual([50,20,20,11]);expect(saved).toEqual(Array.from({length:51},(_,i)=>code(i+1)));
+  expect((await store.health()).pending).toBe(0);
+});

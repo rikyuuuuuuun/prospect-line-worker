@@ -77,7 +77,7 @@ async function simulate(n,mode) {
     }
     assert.equal(payload.source,'grand_fes_confirm_batch');
     const entries=payload.entries;request++;
-    assert.ok(entries.length>=1&&entries.length<=20);
+    assert.ok(entries.length>=1&&entries.length<=50);
     assert.ok(entries.every((e,i)=>i===0 || e.at>entries[i-1].at));
     let fault;
     if(mode==='outage' && now<start+300000) fault='outage';
