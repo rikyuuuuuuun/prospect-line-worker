@@ -97,6 +97,32 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = normalizePath_(url.pathname);
+    if (request.method==='GET' && path==='health/grand-fes') {
+      try {
+        const {intakeFor}=await import('./grand-fes-intake.js');
+        const [live,rehearsal]=await Promise.all([false,true].map(test=>intakeFor(ctx,test).health()));
+        const ok=live.ok && rehearsal.ok;
+        return json_({ok,live,rehearsal},ok?200:503);
+      } catch {return json_({ok:false,state:'unavailable'},503);}
+    }
+    if(request.method==='POST' && ['prepare','review','retry','ack-quota','form-order'].some(action=>path==='internal/grand-fes/'+action)) {
+      if(!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY,request.headers.get('authorization')||'')) return json_({ok:false},403);
+      try {
+        const {intakeFor}=await import('./grand-fes-intake.js');
+        const body=await readJsonBody_(request);
+        const action=path.split('/').pop();
+        const store=intakeFor(ctx,action==='form-order'?false:body.test===true);
+        if(action==='prepare') {await store.ensureSeed(body.test===true);return json_({ok:true,mode:env.GRAND_FES_INTAKE},200);}
+        if(action==='form-order') {
+          if(env.GRAND_FES_INTAKE==='legacy' && !(await store.health()).pending) return json_({ok:true,mode:'legacy'},200);
+          return json_({ok:true,...await store.acceptForm(body.user,body.order,body.at)},200);
+        }
+        if(action==='review') return json_({ok:true,items:await store.review('list')},200);
+        if(!(action==='ack-quota'?/^(?:TEST-)?GF27-\d{3}$/:/^[a-f0-9]{32}$/).test(body.code)) return json_({ok:false},400);
+        const outcome=await store.review(action,body.code);
+        return json_(outcome,outcome.ok?200:404);
+      } catch {return json_({ok:false,state:'unavailable'},503);}
+    }
     if (request.method === 'POST' && ['internal/grand-fes/status','internal/grand-fes/send','internal/grand-fes/requested'].includes(path)) {
       if (!env.GAS_FORWARD_KEY || !constantTimeEqual_('Bearer '+env.GAS_FORWARD_KEY, request.headers.get('authorization') || '')) {
         return json_({ok:false},403);
@@ -155,15 +181,13 @@ export default {
       const params = state.includes('?') ? state.slice(state.indexOf('?') + 1) : state;
       if ((url.searchParams.get('activity') || new URLSearchParams(params).get('activity')) === 'grand-fes-2027') {
         const { default: template } = await import('./grand-fes.html');
-        const page=template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID);
-        if (url.searchParams.has('rehearsal') || new URLSearchParams(params).has('rehearsal')) {
-          // Start the form independently from LINE's CDN on the staff rehearsal route.
-          const response=html_(page.replace('<script defer src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>',
-            '<link rel="preconnect" href="https://static.line-scdn.net">'));
-          response.headers.set('cache-control','no-store');
-          return response;
-        }
-        return html_(page);
+        const invite=url.searchParams.get('rehearsal')??new URLSearchParams(params).get('rehearsal');
+        if(invite!==null && !await validFesInvite_(env,invite)) return json_({ok:false,message:'fes_invite'},403);
+        const boot={now:Date.now(),test:invite!==null,version:2};
+        const page=template.replace('__ACTIVITY_LIFF_ID__', ACTIVITY_LIFF_ID).replace('__FES_BOOT__',JSON.stringify(boot));
+        const response=html_(page);
+        response.headers.set('cache-control','private, no-cache');
+        return response;
       }
       return html_(buildActivityApplicationHtml_(ACTIVITY_LIFF_ID));
     }
