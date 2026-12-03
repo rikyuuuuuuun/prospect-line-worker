@@ -45,7 +45,6 @@ it('acceptance and its alarm commit together; a lost response can replay the sam
   await runInDurableObject(s,async instance=>{
     await expect(instance.accept(id(2),body,false,at+2)).rejects.toThrow('fes_input');
     await expect(instance.accept(id(1),edited,false,at+3)).rejects.toThrow('fes_input');
-    await expect(instance.accept(id(1),{...body,code:code(2),additional:true},false,at+4)).rejects.toThrow('fes_child_registered');
   });
   expect((await s.health()).pending).toBe(1);
   await runDurableObjectAlarm(s);
@@ -53,6 +52,21 @@ it('acceptance and its alarm commit together; a lost response can replay the sam
   await runInDurableObject(s,async(_,state)=>{
     expect(JSON.stringify(await state.storage.get('order:'+body.code))).not.toContain('09012345678');
   });
+});
+
+it('the same family may send the same child again; every order keeps its own number and a replay adds none',async()=>{
+  const s=stub(),body={...order(1),additional:true},again={...body,code:code(2)};
+  const first=await s.accept(id(1),body,false,at),second=await s.accept(id(1),again,false,at+1);
+  expect(first.state).toBe('pending');expect(second).toEqual({...first,code:again.code,at:second.at});
+  expect(await s.accept(id(1),body,false,at+2)).toEqual(first);
+  expect(await s.accept(id(1),again,false,at+3)).toEqual(second);
+  expect((await s.health()).pending).toBe(2);
+  await runDurableObjectAlarm(s);
+  const ids=[(await s.state(id(1),body.code)).id,(await s.state(id(1),again.code)).id];
+  expect(new Set(ids).size).toBe(2);
+  // An order without the flag (the Google Form and old pages) still returns the family's latest one.
+  expect((await s.accept(id(1),{...body,code:code(3),additional:false},false,at+4)).code).toBe(again.code);
+  expect((await s.health()).pending).toBe(0);
 });
 
 it('with an older GAS, a missing result or a lost committed response, accepted orders survive and retry in order',async()=>{

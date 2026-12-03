@@ -8,7 +8,7 @@ import { localDevice } from './browser.mjs';
 const args = Object.fromEntries(process.argv.slice(2).map(arg => arg.split('=')));
 const settings = {
   households: Number(args.n || 300), latency: Number(args.gas || 4000), fixedLatency: args.fixed==='1', maxCalls: Number(args.limit || 30),
-  seed:Number(args.seed ?? 12345),reopen:Number(args.reopen || 0),officialPercent:Number(args.off ?? 70),
+  seed:Number(args.seed ?? 12345),reopen:Number(args.reopen || 0),again:Number(args.again || 0),officialPercent:Number(args.off ?? 70),
   receiptFormat:args.receipt || 'current',
   mode: args.mode || 'wave', outage: Number(args.outage || 0), linkOutage: Number(args.linkOutage || 0),
   profile: args.profile || 'release', page: args.page || 'fixed', forms: 6,
@@ -16,7 +16,7 @@ const settings = {
 if (!Number.isInteger(settings.households) || settings.households < 2 || settings.households > 400 ||
     !['cliff','wave'].includes(settings.mode) || !['fixed','baseline'].includes(settings.page) ||
     !['release','compat','baseline','ledger'].includes(settings.profile) || !Number.isSafeInteger(settings.seed) ||
-    ![settings.reopen,settings.officialPercent].every(n=>Number.isInteger(n)&&n>=0&&n<=100) ||
+    ![settings.reopen,settings.again,settings.officialPercent].every(n=>Number.isInteger(n)&&n>=0&&n<=100) ||
     !Number.isInteger(settings.maxCalls) || settings.maxCalls<1 || settings.maxCalls>30 ||
     !['current','v61'].includes(settings.receiptFormat) ||
     settings.receiptFormat==='v61' && !['compat','baseline'].includes(settings.profile)) throw Error('Invalid scenario');
@@ -55,14 +55,15 @@ async function lookup(record, manual = false) {
   const { base, code } = record;
   const state = await app.client('state', { ...base, code });
   if (state.state !== 'confirmed') return false;
-  if (!manual && settings.page === 'fixed') {
-    record.autoId = state.id;
-    if (!record.autoIdAt) record.autoIdAt = Date.now();
-    await sleep(random() * 30000);
+  if (settings.page === 'fixed') {
+    // The page shows the number and stays where it is. Details arrive only in LINE.
+    if (!manual) { record.autoId = state.id; record.autoIdAt = Date.now(); }
+    record.visible = { id: state.id };
+    return true;
   }
   const result = await app.client('receipt', { ...base, code, includeHistory: true, separateParking: true });
   if (!result.receipt?.id) throw Error('Missing receipt details');
-  if (!manual && settings.page === 'baseline') {
+  if (!manual) {
     record.autoId = result.receipt.id;
     record.autoIdAt = Date.now();
   }
@@ -93,12 +94,12 @@ async function household(record) {
   const session = await app.client('session', { idToken: 'tok-' + n });
   const base = { user: uid, identityProof: session.identityProof };
   record.base = base;
-  await app.client('state', base);
+  if (settings.page === 'baseline') await app.client('state', base);
   background(app.client('parking', { allowRecent: true }).then(s => {
     if (s.refreshNeeded) return app.client('parking', { allowRecent: false });
   }));
   if (mode === 'wave') await sleep(20000 + random() * 50000);
-  const device=localDevice();
+  const device=record.device=localDevice();
   record.messages=[];record.discards=0;
   const open=()=>app.page.openTab({
     uid,venueLink:venue[0],device,
@@ -118,7 +119,7 @@ async function household(record) {
     onOrder:async data=>{
       // A slow HTTP request can reach the Worker after its associated LINE signal.
       if(record.reopened) await sleep(1100);
-      record.orderDispatchedAt=Date.now();record.code=data.code;
+      record.orderDispatchedAt=Date.now();record.code=data.code;record.payload={...base,...data};
       return app.client('order',{...base,...data});
     },
   });
@@ -136,7 +137,7 @@ async function household(record) {
   }
   record.clicked = Date.now();
   const outcome=await tab.submit();
-  const code=record.code,payload={...base,code,order,additional:false,venueLink:venue[0]};
+  const {code,payload}=record;
   record.accepted = Date.now();
   record.at = outcome.at;
   if (n % 11 === 0) background(app.client('order', payload).then(result => {
@@ -155,11 +156,38 @@ async function household(record) {
     try { await lookup(record, true); } catch { /* a household tries the manual status button again */ }
   }
   if (!record.visible) return;
-  if (record.official) {
-    await waitUntil(() => record.event?.replyAt, record.clicked + 70000);
-    if (record.event?.replyAt) return;
+  if (record.official) await waitUntil(() => record.event?.replyAt, record.clicked + 70000);
+  if (!record.event?.replyAt) await recover(record);
+  if ((n*29)%100<settings.again) await applyAgain(record);
+}
+
+// The same family opens the same link and fills a blank form. Odd families repeat the
+// registered children; even families send them together with a new child.
+async function applyAgain(record) {
+  const { n, uid, venue, base } = record;
+  const added={ ...record.order.children[0], name:'架空'+n+'番追加' };
+  const order={ ...record.order, extra:{ arena:0, festival:0 }, children:n%2 ? record.order.children : [record.order.children[0],added] };
+  const again=record.again={ uid, venue, order };
+  const tab=app.page.openTab({
+    uid,venueLink:venue[0],device:record.device,
+    request:(action,data)=>app.client(action,{...data,...base}),
+    onPost:list=>{
+      if(record.official && list.length) background((async()=>{
+        await sleep(250+random()*700);
+        again.event=await app.webhook(venue[1],uid,list[0].text,'again');
+      })());
+    },
+    onOrder:data=>{again.code=data.code;return app.client('order',{...base,...data});},
+  });
+  await tab.review(order);
+  again.clicked=Date.now();
+  await tab.submit();
+  for(let i=0;i<30 && !again.id;i++) {
+    const state=await app.client('state',{...base,code:again.code});
+    if(state.state==='confirmed') again.id=state.id;
+    else await sleep(2000);
   }
-  await recover(record);
+  if(record.official) await waitUntil(()=>again.event?.replyAt,again.clicked+70000);
 }
 
 const people = Array.from({ length: households }, (_, i) => {

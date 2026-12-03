@@ -6,13 +6,15 @@ function p95(samples) {
 
 export function report({ settings, people, forms, app, health, started, errors }) {
   const rows=app.ledger(), all=[...people,...forms], byUid=new Map(all.map(r=>[r.uid,r]));
-  const byId=new Map(rows.map(row=>[row[0],row])), byOwner=new Map(rows.map(row=>[row[2],row]));
+  const byId=new Map(rows.map(row=>[row[0],row])), byOwner=new Map(rows.toReversed().map(row=>[row[2],row]));
+  const repeats=people.filter(p=>p.again).map(p=>p.again);
+  const repeatById=new Map(repeats.map(r=>[r.id,r])),repeatByEvent=new Map(repeats.map(r=>[r.event,r]));
   const staff=app.gas.staff.getSheetByName('参加者一覧').g.slice(1).filter(row=>row?.[0]);
   const expected=[];
   let missing=0,wrongParking=0,wrongReceipt=0;
   const parking=scoreParking(rows,app.entries);
   for(const row of rows) {
-    const record=byUid.get(row[2]);
+    const record=byOwner.get(row[2])===row ? byUid.get(row[2]) : repeatById.get(row[0]);
     if (!record) { missing++; continue; }
     const order=record.order;
     const team=record.venue ? record.venue[1][0].toUpperCase() : '要確認';
@@ -29,20 +31,21 @@ export function report({ settings, people, forms, app, health, started, errors }
   let wrongOwnerVenue=0;
   for(const event of app.events.values()) {
     if (!event.replyAt) continue;
-    if(!matchesReceipt(event,byUid.get(event.uid),byOwner.get(event.uid),settings.receiptFormat)) wrongOwnerVenue++;
+    const second=repeatByEvent.get(event);
+    if(!matchesReceipt(event,second||byUid.get(event.uid),second ? byId.get(second.id) : byOwner.get(event.uid),settings.receiptFormat)) wrongOwnerVenue++;
   }
   const auto=people.filter(p=>p.official), keywords=people.filter(p=>!p.official || !p.event?.replyAt);
   const reopened=people.filter(p=>p.reopened);
   for (const p of people) {
     if ((p.visible && p.visible.id!==byOwner.get(p.uid)?.[0]) || (p.autoId && p.autoId!==byOwner.get(p.uid)?.[0])) wrongReceipt++;
-    if (p.visible && p.visible.parking!==byOwner.get(p.uid)?.[3]) wrongParking++;
+    if (p.visible?.parking && p.visible.parking!==byOwner.get(p.uid)?.[3]) wrongParking++;
   }
   const writtenAfter=(key)=>all.filter(r=>r[key] && app.written.has(r.uid)).map(r=>app.written.get(r.uid)-r[key]);
   const elapsed=writtenAfter('clicked');
   const stats={
     submitted:people.filter(p=>p.accepted).length, lineRows:rows.filter(r=>r[11]!=='google-form').length,
     formRows:rows.filter(r=>r[11]==='google-form').length, totalRows:rows.length,
-    missing:missing+all.filter(p=>!byOwner.has(p.uid)).length, duplicateHouseholds:rows.length-byOwner.size,
+    missing:missing+all.filter(p=>!byOwner.has(p.uid)).length, duplicateHouseholds:rows.length-byOwner.size-repeats.length,
     duplicateIds:rows.length-byId.size, sequenceErrors:rows.filter((r,i)=>r[0]!=='GF27-'+String(i+1).padStart(3,'0')).length,
     overtakes:rows.filter((r,i)=>i && +rows[i-1][1]>=+r[1]).length,
     parking:rows.filter(r=>r[3]==='確保').length, waiting:rows.filter(r=>r[3]==='キャンセル待ち').length,
@@ -50,6 +53,9 @@ export function report({ settings, people, forms, app, health, started, errors }
     rowsP95msFromClick:p95(elapsed), rowsP95msFromResponse:p95(writtenAfter('accepted')),
     staffRows:staff.length, expectedStaffRows:expected.length, staffErrors,
     official:auto.length, autoReplies:auto.filter(p=>p.event?.replyAt).length, keywords:keywords.length,
+    repeats:repeats.length,repeatRows:repeats.filter(r=>byId.get(r.id)?.[2]===r.uid && byOwner.get(r.uid)[0]!==r.id).length,
+    repeatParking:repeats.filter(r=>byId.get(r.id)?.[3]!=='同一家庭の追加枠なし').length,
+    repeatReplies:repeats.filter(r=>r.event?.replyAt).length,
     reopened:reopened.length,reopenPrepared:reopened.filter(p=>p.previousCode && p.staged && p.code!==p.previousCode && p.discards===1).length,
     reopenedOfficial:reopened.filter(p=>p.official).length,reopenedReplies:reopened.filter(p=>p.event?.replyAt).length,
     reopenEventsBeforeHttp:reopened.filter(p=>p.event && p.event.at<p.orderDispatchedAt).length,
@@ -71,7 +77,7 @@ export function report({ settings, people, forms, app, health, started, errors }
   };
   const mixed=people.length+forms.length;
   const checks={
-    familiesAccepted: stats.submitted===people.length, counts:stats.lineRows===people.length && stats.formRows===forms.length,
+    familiesAccepted: stats.submitted===people.length, counts:stats.lineRows===people.length+repeats.length && stats.formRows===forms.length,
     noMissing:stats.missing===0, unique:stats.duplicateHouseholds===0 && stats.duplicateIds===0,
     fifo:stats.overtakes===0 && stats.sequenceErrors===0,
     parking:stats.parking>=Math.min(mixed,180) && stats.parking<=Math.min(mixed,185) &&
@@ -84,6 +90,9 @@ export function report({ settings, people, forms, app, health, started, errors }
   if (settings.profile!=='compat') checks.parentOneLine=stats.parentMessageErrors===0;
   if(settings.reopen) checks.reopen=stats.reopened===people.filter(p=>(p.n*53)%100<settings.reopen).length &&
     stats.reopened>0 && stats.reopenPrepared===stats.reopened && stats.reopenEventsBeforeHttp>0;
+  if(settings.again) checks.again=repeats.length===people.filter(p=>(p.n*29)%100<settings.again).length &&
+    repeats.length>0 && stats.repeatRows===repeats.length && stats.repeatParking===0 &&
+    stats.repeatReplies>=Math.ceil(.95*people.filter(p=>p.again && p.official).length);
   if(settings.linkOutage) checks.outageInjected=stats.linkReadFailures>0;
   if (!settings.outage && !settings.linkOutage) {
     if (settings.profile==='compat') {
@@ -101,7 +110,7 @@ export function report({ settings, people, forms, app, health, started, errors }
   }
   const failed=Object.keys(checks).filter(k=>!checks[k]);
   const timeline=rows.map(row=>({
-    id:row[0],source:row[11]==='google-form'?'form':'line',household:byUid.get(row[2])?.n,
+    id:row[0],source:row[11]==='google-form'?'form':'line',household:byUid.get(row[2])?.n,repeat:repeatById.has(row[0]),
     clickedAt:byUid.get(row[2])?.clicked,arrivedAt:app.entries.get(row[2])?.arrivedAt,
     acceptedAt:app.entries.get(row[2])?.acceptedAt,writtenAt:app.written.get(row[2]),parking:row[3],
   }));

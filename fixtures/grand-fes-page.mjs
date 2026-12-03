@@ -8,8 +8,8 @@ const code='a'.repeat(32);
 const venueQuery='&v=bdbbe49665b70c98';
 const input={phone:'09000000000',school:'見本小学校',children:[{name:'見本 花',kana:'ミホン ハナ',grade:'年少',gender:'女',ticket:'arena'}],
   extra:{arena:0,festival:1},parking:true};
-function fixture({resume=false,failConfirm=false,context='utou',query='',form={},receiptResult,init=async()=>{},
-    beforeForm,readParking,beforeState,onOrder,onState,at=Date.parse('2026-12-03T12:00:00+09:00'),
+function fixture({failConfirm=false,context='utou',query='',receiptResult,init=async()=>{},
+    readParking,beforeState,onOrder,onState,at=Date.parse('2026-12-03T12:00:00+09:00'),
     userId='fixture',localStore,tabStore,testMode=true,loggedIn=true,hangInit=false,
     permission='granted',background=false,onVenueChat,onSend,onPrepare,prepareDeadline}={}) {
   const dom=new Window({url:'https://example.invalid/apply?activity=grand-fes-2027'+(testMode?'&rehearsal=test':'')+query});
@@ -18,8 +18,6 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
   const draft=Promise.withResolvers(),delivered=Promise.withResolvers(),calls=[],messages=[],parkingCalls=[],sessions=[];
   let receiptCheck,accepted=false,activeCode,logins=0;
   const later=[],opened=[],prepared=[];
-  const result={ok:true,window:{state:'open',remainingMs:600000},maxChildren:6,grades:['年少','年中'],parkingFull:false,ticketFees:{arena:5000,festival:5000,none:4000},
-    ...(resume?{resumeDraft:{order:input,confirmationCode:code,remainingMs:180000}}:{}),...form};
   const liff={init,isLoggedIn:()=>loggedIn,getIDToken:()=>'test',getDecodedIDToken:()=>({sub:userId}),
     getContext:()=>{if(context==='unavailable')throw Error('context unavailable');return {type:context};},
     isInClient:()=>context!=='external',login(){logins++;},logout(){},
@@ -47,15 +45,13 @@ function fixture({resume=false,failConfirm=false,context='utou',query='',form={}
     if(action==='state'){
       if(beforeState) await beforeState();
       if(onState) return onState(body,calls,reply);
-      const known=Boolean(accepted || resume || form.receipt || form.resumeDraft || form.pendingVenueOrder);
-      return reply({ok:true,state:accepted ? (receiptResult?.ok?'confirmed':'pending') : form.receipt?'confirmed':'missing',
-        hasHistory:known,code:body.code||activeCode});
+      return reply({ok:true,state:accepted ? (receiptResult?.ok?'confirmed':'pending') : 'missing',
+        hasHistory:accepted,code:body.code||activeCode,...(accepted && receiptResult?.ok && {id:receiptResult.receipt.id})});
     }
-    if(action==='form'){if(beforeForm) await beforeForm();return reply(result);}
     if(action==='order'){
       if(onOrder) return onOrder(body,reply);
       if(failConfirm) return reply({ok:false,message:'fes_input'},400);
-      if(!resume) await draft.promise;
+      await draft.promise;
       activeCode=body.code;accepted=true;return reply({ok:true,state:'pending',code:body.code});
     }
     return reply(receiptResult||{ok:false,message:'fes_no_receipt'});
