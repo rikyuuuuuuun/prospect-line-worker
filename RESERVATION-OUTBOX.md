@@ -13,8 +13,13 @@ using the stored request ID, after verifying the LINE identity on the server.
 
 After the booking syncs, the outbox links the first confirmed LINE message ID
 to column AJ in the existing intake sheet through the GAS receipt handler.
-If the chat has not acknowledged a new booking after five minutes, the existing
-production health workflow reports the incident for 24 hours. Open the
+At the five-minute deadline, the booking's durable alarm asks the intake GAS to
+email the designated operations mailbox. The subject starts with
+`【要確認】体験申込みのLINE控えが5分未着`. It includes the venue, time, receipt number
+and intake-sheet link. GAS acknowledges accepted mail under the same receipt on retries.
+An on-time chat cancels the alert. A late receipt still links to the booking;
+the email reports its status at the deadline. Delivery can be delayed by GAS or mail service outages.
+The hourly GitHub health workflow also reports the incident for 24 hours. Open the
 14_LINE体験受付 tab and check recent form rows with empty AJ against the venue's chat.
 Never submit another booking to repair a missing receipt. This monitor starts
 with new bookings. The signed webhook confirms receipt by the official account;

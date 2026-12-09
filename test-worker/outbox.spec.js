@@ -123,6 +123,7 @@ it('monitors a lost phone after GAS success, and links a late manual receipt wit
   expect((await object.status()).state).toBe('synced');
   await evictDurableObject(object);
   await runInDurableObject(object,async(_,state)=>state.storage.put('chatDueAt',Date.now()-1000));
+  network.mockImplementationOnce(async()=>Response.json({ok:true,receiptAlert:'sent'}));
   await runDurableObjectAlarm(object);
   const health=await exports.default.fetch('https://fixture.invalid/health/reservation-delivery');
   expect(await health.json()).toEqual({ok:false,state:'recent_missing_chat_receipt'});
@@ -136,10 +137,49 @@ it('monitors a lost phone after GAS success, and links a late manual receipt wit
   await runDurableObjectAlarm(object);
   const contents=network.mock.calls.map(call=>JSON.parse(call[1].body));
   expect(contents.filter(v=>v.source==='reservation_form')).toHaveLength(1);
-  expect(contents[1].events[0].message).toEqual({type:'text',id:'12345',text:link.title+'\n受付番号：'+receipt.receiptId});
-  expect(contents[2]).toEqual(contents[1]);
+  expect(contents[1]).toEqual({source:'reservation_missing_chat_alert',receiptId:receipt.receiptId,
+    acceptedAt:receipt.acceptedAt,bookingRoute:'a/kamekubo'});
+  expect(contents[2].events[0].message).toEqual({type:'text',id:'12345',text:link.title+'\n受付番号：'+receipt.receiptId});
+  expect(contents[3]).toEqual(contents[2]);
   await runInDurableObject(object,async(_,state)=>{
     expect(await state.storage.get('chatLink')).toBeUndefined();
     expect(await state.storage.getAlarm()).toBeNull();
   });
+});
+
+it('retries an unacknowledged email even if a late receipt arrives before the next alarm', async () => {
+  const object = stub();
+  const receipt = await object.accept('a/kamekubo', payload());
+  network.mockImplementationOnce(async () => Response.json({ok:true}));
+  await runDurableObjectAlarm(object);
+  await runInDurableObject(object, async (_, state) => {
+    const record = await state.storage.get('record');
+    delete record.route; // pre-upgrade tombstone
+    await state.storage.put('record', record);
+    await state.storage.put('chatDueAt', Date.now() - 500);
+  });
+  await object.confirmChatReceipt(receipt.receiptId);
+  network.mockImplementationOnce(async () => Response.json({ok:true,processed:0})); // old GAS
+  await runDurableObjectAlarm(object);
+  await evictDurableObject(object);
+  network.mockImplementationOnce(async () => Response.json({ok:true,receiptAlert:'sent'}));
+  await runDurableObjectAlarm(object);
+  const alerts = network.mock.calls.slice(1).map(([url, options]) => {
+    expect(new URL(url).searchParams.has('route')).toBe(false);
+    return JSON.parse(options.body);
+  });
+  expect(alerts).toHaveLength(2);
+  expect(alerts[0]).toEqual(alerts[1]);
+  expect(alerts[0].bookingRoute).toBe('');
+  await runInDurableObject(object, async (_, state) => expect(await state.storage.getAlarm()).toBeNull());
+});
+
+it('sends no missing receipt email for an on-time chat receipt', async () => {
+  const object = stub();
+  const receipt = await object.accept('a/kamekubo', payload());
+  await object.confirmChatReceipt(receipt.receiptId);
+  network.mockImplementationOnce(async () => Response.json({ok:true}));
+  await runDurableObjectAlarm(object);
+  expect(network).toHaveBeenCalledTimes(1);
+  await runInDurableObject(object, async (_, state) => expect(await state.storage.getAlarm()).toBeNull());
 });
