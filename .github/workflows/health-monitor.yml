@@ -43,9 +43,13 @@ jobs:
           body=$(curl -sS --retry 3 --retry-delay 20 --max-time 40 "$BASE_URL/health/gas")
           echo "$body" | jq -c '{ok, gasBuild, authorization, activityCalendar}' | tee -a "$GITHUB_STEP_SUMMARY"
           echo "$body" | jq -e '.ok == true' > /dev/null
-      - name: Accepted reservation delivery has no recent overdue failure
+      - name: Accepted reservations reach the intake sheet and the official LINE chat
         if: ${{ !cancelled() }}
         run: |
           body=$(curl -sS --retry 2 --retry-delay 5 --max-time 15 "$BASE_URL/health/reservation-delivery")
           echo "$body" | jq -c '{ok, state}' | tee -a "$GITHUB_STEP_SUMMARY"
+          if echo "$body" | jq -e '.state == "recent_missing_chat_receipt"' >/dev/null; then
+            echo '::error::体験予約の控えが会場の公式LINEに5分以内に届かなかった申込みがあります。受付台帳を確認してください。'
+            echo '会員マスターの「14_LINE体験受付」で、直近24時間のフォーム受付のうちAJ列（LINEメッセージID）が空欄の行を対象会場のトークと照合してください。遅れて届いた控えはAJ列に反映されます。' >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "$body" | jq -e '.ok == true and .state == "no_recent_delivery_failure"' > /dev/null

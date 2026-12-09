@@ -1,5 +1,25 @@
 # Durable reservation acceptance
 
+## Confirming trial receipts in the official LINE chat
+
+The reservation and waitlist forms save once under the original request ID. The
+close button appears only after a signed LINE message for the same venue, person
+and receipt number reaches the Worker. An SDK success alone does not confirm it.
+If sending stalls or permission is denied, the applicant can open the selected
+venue's official chat with a prefilled receipt and tap Send. They can also copy
+the detailed receipt. The link contains no child names, referrals or notes. On
+reopening, the same browser can recover an outstanding receipt for seven days
+using the stored request ID, after verifying the LINE identity on the server.
+
+After the booking syncs, the outbox links the first confirmed LINE message ID
+to column AJ in the existing intake sheet through the GAS receipt handler.
+If the chat has not acknowledged a new booking after five minutes, the existing
+production health workflow reports the incident for 24 hours. Open the
+14_LINE体験受付 tab and check recent form rows with empty AJ against the venue's chat.
+Never submit another booking to repair a missing receipt. This monitor starts
+with new bookings. The signed webhook confirms receipt by the official account;
+the staff phone's notification and read status are separate.
+
 The reservation outbox stores each authenticated reservation and its retry alarm
 in one SQLite Durable Object transaction. It acknowledges only after commit.
 Every GAS attempt carries the original `reservation_form` payload and request ID;
@@ -39,7 +59,7 @@ prepares the LINE session while the person types. The session expires within
 only. The reservation POST persists neither tokens nor session/policy proofs.
 Legacy HTML still verifies LINE directly, with a six-second bounded request.
 
-Successful acceptance immediately shows the receipt and an enabled close button.
+Successful acceptance immediately shows the receipt number while the chat delivery is pending.
 The LINE chat copy is independent. Its receipt number allows the signed LINE
 webhook handler to recognize a copy of an already accepted reservation, avoiding
 an intake race while GAS is still syncing. Only known receipts from the matching

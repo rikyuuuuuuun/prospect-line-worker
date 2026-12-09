@@ -13,7 +13,7 @@ function workerContext(extra = {}) {
   const context = { console:{error(){},warn(){}}, Request, Response, Headers, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, setTimeout, clearTimeout, Date, crypto:globalThis.crypto, ...extra };
   vm.createContext(context);vm.runInContext(source,context);return context;
 }
-function browser(t, {init = async()=>{}, fetch = async()=>Response.json(good()), session=async()=>Response.json({ok:true,identityProof:{payload:'session',signature:'test'},expiresAt:Date.now()+900000}), url='https://fixture.invalid/reserve?route='+route, sdk=true, permission=async()=>({state:'granted'}), chat=async()=>{}, storage=new Map()} = {}) {
+function browser(t, {init = async()=>{}, fetch = async()=>Response.json(good()), session=async()=>Response.json({ok:true,identityProof:{payload:'session',signature:'test'},expiresAt:Date.now()+900000}), url='https://fixture.invalid/reserve?route='+route, sdk=true, permission=async()=>({state:'granted'}), chat=async()=>{}, storage=new Map(), receiptStorage} = {}) {
   const dom = new Window({url,settings:{disableJavaScriptEvaluation:true,disableJavaScriptFileLoading:true,disableCSSFileLoading:true}});
   t.after(()=>dom.happyDOM.abort());
   const html=workerContext().buildReservationHtml_('fixture-liff');
@@ -24,6 +24,7 @@ function browser(t, {init = async()=>{}, fetch = async()=>Response.json(good()),
   let nextTimer=0;const timers=new Map();const marks=[];const calls=[];
   const liff={init:(...args)=>{calls.push('init');return init(...args)},isInClient:()=>true,isLoggedIn:()=>true,getContext:()=>({type:'utou'}),getIDToken:()=>'fixture-token',permission:{query:(...args)=>{calls.push('permission');return permission(...args)}},sendMessages:async()=>{calls.push('chat');return chat()}};
   const c={document:dom.document, location:new URL(url), URL, URLSearchParams, AbortController, crypto:globalThis.crypto, console:{error(){},warn(){}}, performance:{mark:name=>marks.push(name)},
+    localStorage:receiptStorage||dom.localStorage,
     sessionStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
     fetch:(...args)=>{calls.push(args[0]);return args[0]==='/api/reservations/session'?session(...args):fetch(...args)},
     setTimeout:(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id},clearTimeout:id=>timers.delete(id),
@@ -242,7 +243,7 @@ test('slow receipt permission never delays durable acceptance or permits duplica
   assert.equal(b.element('success').classList.contains('hidden'),true);
   save.resolve(Response.json({ok:true,receiptId:'fixture'}));await settle();
   assert.equal(b.element('success').classList.contains('hidden'),false);
-  assert.equal(b.element('closeButton').classList.contains('hidden'),false);
+  assert.equal(b.element('closeButton').classList.contains('hidden'),true);
   assert.equal(b.calls.filter(x=>x==='permission').length,1);
   assert.equal(b.calls.includes('chat'),false);
   b.fire(4000);assert.match(b.element('chatStatus').textContent,/受付済み/);
@@ -293,10 +294,11 @@ test('server policy rejection refreshes the form without auto-submitting',async 
   assert.equal(b.element('success').classList.contains('hidden'),true);
 });
 
-test('LINE identity is prepared during entry; clicking submit reuses it and shows a closable receipt',async t=>{
+test('LINE identity is prepared during entry; the close action waits for the venue acknowledgement',async t=>{
   let payload;
   const b=browser(t,{fetch:async(path,options)=>{
     if(path==='/api/reservations'){payload=JSON.parse(options.body);return Response.json({ok:true,receiptId:'FORM-test',receptionType:'waitlist'})}
+    if(path==='/api/reservations/chat-receipt')return Response.json({ok:true,received:true});
     return Response.json(good());
   }});await settle();
   assert.equal(b.calls.filter(x=>x==='/api/reservations/session').length,1);
@@ -306,8 +308,51 @@ test('LINE identity is prepared during entry; clicking submit reuses it and show
   assert.equal(b.calls.filter(x=>x==='/api/reservations/session').length,1);
   assert.equal(payload.idToken,undefined);assert.ok(payload.identityProof);
   assert.equal(b.element('receiptNumber').textContent,'受付番号：FORM-test');
+  assert.equal(b.element('closeButton').classList.contains('hidden'),true);
+  b.fire(0);await settle();
   assert.match(b.element('success').textContent,/閉じて大丈夫/);
   assert.equal(b.element('closeButton').classList.contains('hidden'),false);
+});
+
+test('denied permission offers the correct official chat without putting child or referrer names in the URL',async t=>{
+  const b=browser(t,{permission:async()=>({state:'denied'}),url:'https://fixture.invalid/reserve?route=a/kamekubo'});
+  await settle();fillWaitlist(b);
+  b.event('reservationForm','submit');await settle();
+  assert.equal(b.element('manualReceipt').classList.contains('hidden'),false);
+  assert.equal(b.element('closeButton').classList.contains('hidden'),true);
+  const url=new URL(b.element('openReceiptChat').href);
+  assert.equal(decodeURIComponent(url.pathname),'/R/oaMessage/@555byzyl/');
+  assert.match(decodeURIComponent(url.search),/受付番号：FORM-/);
+  assert.doesNotMatch(decodeURIComponent(url.search),/検証用/);
+  assert.match(b.element('receiptText').value,/検証用/);
+  assert.equal(b.calls.filter(v=>v==='/api/reservations').length,1);
+});
+
+test('a lost send is retried once; a delayed signed receipt prevents a second post',async t=>{
+  let received=false,sends=0;
+  const b=browser(t,{chat:async()=>{sends++;throw Error('connection lost')},fetch:async path=>
+    path==='/api/reservations/chat-receipt'?Response.json({ok:true,known:true,received}):Response.json(good())});
+  await settle();fillWaitlist(b);b.event('reservationForm','submit');await settle();
+  assert.equal(sends,1);
+  received=true;b.fire(8000);await settle();
+  assert.equal(sends,1);assert.equal(b.element('closeButton').classList.contains('hidden'),false);
+});
+
+test('reopening offers a receipt-only recovery for the signed owner and does not store the family details',async t=>{
+  const receiptStorage=Object.create({getItem(k){return this[k]??null},setItem(k,v){this[k]=v},removeItem(k){delete this[k]}});
+  let known=false;
+  const fetch=async path=>path==='/api/reservations/chat-receipt'?Response.json({ok:true,known,received:false}):Response.json(good());
+  const b=browser(t,{receiptStorage,fetch});await settle();fillWaitlist(b);
+  b.event('reservationForm','submit');await settle();
+  assert.equal(Object.keys(receiptStorage).length,1);
+  assert.doesNotMatch(JSON.stringify(receiptStorage),/検証用|fixture-token|synthetic|children/);
+  const other=browser(t,{receiptStorage,fetch});await settle();
+  assert.equal(other.element('previousReceipts').children.length,0);
+  known=true;
+  const owner=browser(t,{receiptStorage,fetch});await settle();
+  const link=owner.element('previousReceipts').querySelector('a');
+  assert.match(decodeURIComponent(link.href),/oaMessage\/@701ybbjf\/.*受付番号：FORM-/s);
+  assert.equal(owner.calls.includes('/api/reservations'),false);
 });
 
 test('clicking during identity preparation shares the request and cannot create an unauthenticated booking',async t=>{

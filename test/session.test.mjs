@@ -43,12 +43,12 @@ test('LINE preverification has a single bounded call covering a stalled response
 });
 test('only a receipt tied to the verified sender and an accepted reservation is suppressed',async()=>{
   const c=setup(),lookups=[];
-  const ctx={exports:{ReservationOutbox:{getByName:name=>{lookups.push(JSON.parse(name));return {status:async()=>({state:'pending',receiptId:'FORM-fixture-1234567890'})}}}}};
-  const event={type:'message',source:{userId:'U'+'1'.repeat(32)},message:{type:'text',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-fixture-1234567890'}};
+  const ctx={exports:{ReservationOutbox:{getByName:name=>{lookups.push(JSON.parse(name));return {confirmChatReceipt:async id=>id==='FORM-fixture-1234567890'}}}}};
+  const event={type:'message',source:{type:'user',userId:'U'+'1'.repeat(32)},message:{type:'text',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-fixture-1234567890'}};
   assert.equal(await c.isAcceptedReservationReceipt_(ctx,route,event),true);
   assert.deepEqual(lookups[0],[route,event.source.userId,'fixture-1234567890']);
   for(const message of [{type:'text',text:'ordinary message'},{...event.message,text:event.message.text+'\nchanged'}])assert.equal(await c.isAcceptedReservationReceipt_(ctx,route,{...event,message}),false);
-  const empty={exports:{ReservationOutbox:{getByName:()=>({status:async()=>null})}}};
+  const empty={exports:{ReservationOutbox:{getByName:()=>({confirmChatReceipt:async()=>false})}}};
   assert.equal(await c.isAcceptedReservationReceipt_(empty,route,event),false);
 });
 
