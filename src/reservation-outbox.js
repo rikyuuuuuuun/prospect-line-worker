@@ -33,19 +33,23 @@ export class ReservationOutbox extends DurableObject {
   }
 
   async alarm() {
+    const record = await this.ctx.storage.get('record');
     const chatDueAt = await this.ctx.storage.get('chatDueAt');
-    if (chatDueAt && Date.now() >= chatDueAt) {
-      // Keep a retry scheduled even if the monitoring object is temporarily unavailable.
+    if (record?.kind === 'booking' && chatDueAt && Date.now() >= chatDueAt) {
       await this.ctx.storage.setAlarm(Date.now() + 60000);
       try {
         const diagnostic = this.ctx.exports.ReservationOutbox.getByName('diagnostic-v1', { locationHint: 'apac' });
-        await diagnostic.recordMissingChatReceipt();
+        const [, mail] = await Promise.all([
+          diagnostic.recordMissingChatReceipt(),
+          this.forwardToGas(record.route, { source: 'reservation_missing_chat_alert',
+            receiptId: record.receiptId, acceptedAt: record.acceptedAt, bookingRoute: record.route || '' }),
+        ]);
+        if (mail?.ok !== true || mail.receiptAlert !== 'sent') throw Error('mail_not_acknowledged');
         await this.ctx.storage.delete('chatDueAt');
       } catch (_) {
-        console.error(JSON.stringify({ event: 'reservation_chat_monitor_retry' }));
+        console.error(JSON.stringify({ event: 'reservation_chat_monitor_retry', receiptId: record.receiptId }));
       }
     }
-    const record = await this.ctx.storage.get('record');
     if (!record || record.state === 'synced') {
       if (record) await this.finishChatDelivery(record);
       return;
@@ -61,7 +65,9 @@ export class ReservationOutbox extends DurableObject {
     await this.ctx.storage.transaction(async txn => {
       await txn.put('record', { ...record, attempts, lastAttemptAt: Date.now() });
       const nextAttempt = Date.now() + Math.max(30000, delay);
-      await txn.setAlarm(chatDueAt > Date.now() ? Math.min(chatDueAt, nextAttempt) : nextAttempt);
+      const due = await txn.get('chatDueAt');
+      const nextAlert = due > Date.now() ? due : Date.now() + 60000;
+      await txn.setAlarm(due ? Math.min(nextAlert, nextAttempt) : nextAttempt);
     });
     try {
       const result = await this.forwardToGas(record.route, record.payload);
@@ -70,10 +76,10 @@ export class ReservationOutbox extends DurableObject {
         // Remove the temporary personal-data copy after explicit GAS success.
         // Keep a small receipt/hash tombstone for replay protection.
         await txn.put('record', { kind: 'booking', state: 'synced', hash: record.hash,
-          receiptId: record.receiptId, acceptedAt: record.acceptedAt, completedAt: Date.now(), attempts });
+          receiptId: record.receiptId, route: record.route, acceptedAt: record.acceptedAt, completedAt: Date.now(), attempts });
         const due = await txn.get('chatDueAt');
         if (await txn.get('chatLink')) await txn.setAlarm(Date.now() + 1000);
-        else if (due) await txn.setAlarm(Math.max(Date.now() + 1000, due));
+        else if (due) await txn.setAlarm(due > Date.now() ? due : Date.now() + 60000);
         else await txn.deleteAlarm();
       });
       console.log(JSON.stringify({ event: 'reservation_synced', receiptId: record.receiptId, route: record.route, attempts }));
@@ -96,7 +102,8 @@ export class ReservationOutbox extends DurableObject {
   async forwardToGas(route, payload) {
     const url = new URL(this.env.GAS_WEBHOOK_URL);
     url.searchParams.set('key', this.env.GAS_FORWARD_KEY);
-    url.searchParams.set('route', route);
+    // Pre-upgrade synced bookings have no route. GAS can resolve their venue from the receipt.
+    if (route) url.searchParams.set('route', route);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25000);
     try {
@@ -150,8 +157,10 @@ export class ReservationOutbox extends DurableObject {
       const record = await txn.get('record');
       if (record?.kind !== 'booking' || record.receiptId !== receiptId) return false;
       if (await txn.get('chatReceivedAt')) return true;
-      await txn.put('chatReceivedAt', Date.now());
-      await txn.delete('chatDueAt');
+      const receivedAt = Date.now();
+      await txn.put('chatReceivedAt', receivedAt);
+      const due = await txn.get('chatDueAt');
+      if (due && receivedAt < due) await txn.delete('chatDueAt');
       if (link?.messageId) {
         // The existing GAS receipt linker needs only these fields, never the children's details.
         await txn.put('chatLink', link);
@@ -178,7 +187,7 @@ export class ReservationOutbox extends DurableObject {
     }
     await this.ctx.storage.transaction(async txn => {
       const due = await txn.get('chatDueAt');
-      if (due) await txn.setAlarm(Math.max(Date.now() + 60000, due));
+      if (due) await txn.setAlarm(due > Date.now() ? due : Date.now() + 60000);
       else if (!await txn.get('chatLink')) await txn.deleteAlarm();
     });
   }
