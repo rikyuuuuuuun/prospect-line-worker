@@ -3,6 +3,8 @@ import { DurableObject } from 'cloudflare:workers';
 const DELIVERY_DELAY_MS = 5 * 60 * 1000;
 // Longer than both the hourly monitor and the maximum retry interval.
 const DELIVERY_INCIDENT_WINDOW_MS = 2 * 60 * 60 * 1000;
+const CHAT_RECEIPT_GRACE_MS = 5 * 60 * 1000;
+const CHAT_INCIDENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 // One object per reservation. Never persist LINE ID tokens or forwarding secrets.
 export class ReservationOutbox extends DurableObject {
@@ -24,14 +26,30 @@ export class ReservationOutbox extends DurableObject {
       // Storage transaction includes the alarm. A response never acknowledges a
       // booking whose durable retry schedule failed to commit.
       await txn.put('record', record);
+      await txn.put('chatDueAt', record.acceptedAt + CHAT_RECEIPT_GRACE_MS);
       await txn.setAlarm(Date.now() + 1000);
       return { ok: true, receiptId: record.receiptId, duplicate: false, acceptedAt: record.acceptedAt };
     });
   }
 
   async alarm() {
+    const chatDueAt = await this.ctx.storage.get('chatDueAt');
+    if (chatDueAt && Date.now() >= chatDueAt) {
+      // Keep a retry scheduled even if the monitoring object is temporarily unavailable.
+      await this.ctx.storage.setAlarm(Date.now() + 60000);
+      try {
+        const diagnostic = this.ctx.exports.ReservationOutbox.getByName('diagnostic-v1', { locationHint: 'apac' });
+        await diagnostic.recordMissingChatReceipt();
+        await this.ctx.storage.delete('chatDueAt');
+      } catch (_) {
+        console.error(JSON.stringify({ event: 'reservation_chat_monitor_retry' }));
+      }
+    }
     const record = await this.ctx.storage.get('record');
-    if (!record || record.state === 'synced') return;
+    if (!record || record.state === 'synced') {
+      if (record) await this.finishChatDelivery(record);
+      return;
+    }
     if (record.kind === 'probe') {
       await this.ctx.storage.put('record', { ...record, state: 'synced', completedAt: Date.now() });
       return;
@@ -42,7 +60,8 @@ export class ReservationOutbox extends DurableObject {
     // lost GAS response keeps the same request ID and cannot lose the booking.
     await this.ctx.storage.transaction(async txn => {
       await txn.put('record', { ...record, attempts, lastAttemptAt: Date.now() });
-      await txn.setAlarm(Date.now() + Math.max(30000, delay));
+      const nextAttempt = Date.now() + Math.max(30000, delay);
+      await txn.setAlarm(chatDueAt > Date.now() ? Math.min(chatDueAt, nextAttempt) : nextAttempt);
     });
     try {
       const result = await this.forwardToGas(record.route, record.payload);
@@ -52,7 +71,10 @@ export class ReservationOutbox extends DurableObject {
         // Keep a small receipt/hash tombstone for replay protection.
         await txn.put('record', { kind: 'booking', state: 'synced', hash: record.hash,
           receiptId: record.receiptId, acceptedAt: record.acceptedAt, completedAt: Date.now(), attempts });
-        await txn.deleteAlarm();
+        const due = await txn.get('chatDueAt');
+        if (await txn.get('chatLink')) await txn.setAlarm(Date.now() + 1000);
+        else if (due) await txn.setAlarm(Math.max(Date.now() + 1000, due));
+        else await txn.deleteAlarm();
       });
       console.log(JSON.stringify({ event: 'reservation_synced', receiptId: record.receiptId, route: record.route, attempts }));
     } catch (_) {
@@ -112,7 +134,58 @@ export class ReservationOutbox extends DurableObject {
   async deliveryHealth() {
     const lastIncidentAt = await this.ctx.storage.get('lastDeliveryIncidentAt');
     const delayed = lastIncidentAt !== undefined && Date.now() - lastIncidentAt < DELIVERY_INCIDENT_WINDOW_MS;
+    const lastMissing = await this.ctx.storage.get('lastMissingChatAt');
+    if (lastMissing && Date.now() - lastMissing < CHAT_INCIDENT_WINDOW_MS) {
+      return { ok: false, state: 'recent_missing_chat_receipt' };
+    }
     return { ok: !delayed, state: delayed ? 'recent_delivery_failure' : 'no_recent_delivery_failure' };
+  }
+
+  async recordMissingChatReceipt() {
+    await this.ctx.storage.put('lastMissingChatAt', Date.now());
+  }
+
+  async confirmChatReceipt(receiptId, link) {
+    return this.ctx.storage.transaction(async txn => {
+      const record = await txn.get('record');
+      if (record?.kind !== 'booking' || record.receiptId !== receiptId) return false;
+      if (await txn.get('chatReceivedAt')) return true;
+      await txn.put('chatReceivedAt', Date.now());
+      await txn.delete('chatDueAt');
+      if (link?.messageId) {
+        // The existing GAS receipt linker needs only these fields, never the children's details.
+        await txn.put('chatLink', link);
+        if (record.state === 'synced') await txn.setAlarm(Date.now() + 1000);
+      }
+      return true;
+    });
+  }
+
+  async finishChatDelivery(record) {
+    const link = await this.ctx.storage.get('chatLink');
+    if (link) {
+      await this.ctx.storage.setAlarm(Date.now() + 60000);
+      const event = { type: 'message', timestamp: link.timestamp, source: { type: 'user', userId: link.userId },
+        message: { type: 'text', id: link.messageId, text: link.title + '\n受付番号：' + record.receiptId } };
+      try {
+        const result = await this.forwardToGas(link.route, { events: [event] });
+        if (result?.ok !== true || result.chatReceipts !== 1) throw Error('chat_receipt_not_linked');
+        await this.ctx.storage.delete('chatLink');
+      } catch (_) {
+        console.warn(JSON.stringify({ event: 'reservation_chat_link_retry', receiptId: record.receiptId }));
+        return;
+      }
+    }
+    await this.ctx.storage.transaction(async txn => {
+      const due = await txn.get('chatDueAt');
+      if (due) await txn.setAlarm(Math.max(Date.now() + 60000, due));
+      else if (!await txn.get('chatLink')) await txn.deleteAlarm();
+    });
+  }
+
+  async chatReceiptStatus() {
+    const records = await this.ctx.storage.get(['record', 'chatReceivedAt']);
+    return { known: records.get('record')?.kind === 'booking', received: Boolean(records.get('chatReceivedAt')) };
   }
 
   // No public route exposes this. Operators can inspect a receipt using a

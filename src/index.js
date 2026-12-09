@@ -22,43 +22,43 @@
 export { ReservationOutbox } from './reservation-outbox.js';
 
 const ROUTES = Object.freeze({
-  'a/saitama-shibakawa': route_('LINE_SECRET_A_SAITAMA_SHIBAKAWA', 'A', '01_さいたま芝川', 'さいたま市立芝川小学校体育館'),
-  'a/sugishita': route_('LINE_SECRET_A_SUGISHITA', 'A', '02_杉下', '杉下小学校体育館'),
-  'a/mizuhodai': route_('LINE_SECRET_A_MIZUHODAI', 'A', '03_みずほ台', 'みずほ台小学校体育館'),
-  'a/kamekubo': route_('LINE_SECRET_A_KAMEKUBO', 'A', '04_亀久保', '亀久保小学校体育館'),
-  'a/ageo-fujimi': route_('LINE_SECRET_A_AGEO_FUJIMI', 'A', '05_上尾富士見', '上尾市立富士見小学校体育館', '前半'),
-  'a/ageo-shibakawa': route_('LINE_SECRET_A_AGEO_SHIBAKAWA', 'A', '06_上尾芝川', '上尾市立芝川小学校体育館'),
-  'a/kasumigaseki-nishi': route_('LINE_SECRET_A_KASUMIGASEKI_NISHI', 'A', '07_霞ヶ関西', '霞ヶ関西小学校体育館'),
+  'a/saitama-shibakawa': route_('@562piovu', 'LINE_SECRET_A_SAITAMA_SHIBAKAWA', 'A', '01_さいたま芝川', 'さいたま市立芝川小学校体育館'),
+  'a/sugishita': route_('@200enije', 'LINE_SECRET_A_SUGISHITA', 'A', '02_杉下', '杉下小学校体育館'),
+  'a/mizuhodai': route_('@643dirsg', 'LINE_SECRET_A_MIZUHODAI', 'A', '03_みずほ台', 'みずほ台小学校体育館'),
+  'a/kamekubo': route_('@555byzyl', 'LINE_SECRET_A_KAMEKUBO', 'A', '04_亀久保', '亀久保小学校体育館'),
+  'a/ageo-fujimi': route_('@618njbiv', 'LINE_SECRET_A_AGEO_FUJIMI', 'A', '05_上尾富士見', '上尾市立富士見小学校体育館', '前半'),
+  'a/ageo-shibakawa': route_('@031psush', 'LINE_SECRET_A_AGEO_SHIBAKAWA', 'A', '06_上尾芝川', '上尾市立芝川小学校体育館'),
+  'a/kasumigaseki-nishi': route_('@658bckfq', 'LINE_SECRET_A_KASUMIGASEKI_NISHI', 'A', '07_霞ヶ関西', '霞ヶ関西小学校体育館'),
 
-  'b/tsuruse': route_('LINE_SECRET_B_TSURUSE', 'B', '鶴瀬', '鶴瀬小学校体育館'),
-  'b/meiho': route_('LINE_SECRET_B_MEIHO', 'B', '明峰', '明峰小学校体育館'),
-  'b/omiya-higashi': route_('LINE_SECRET_B_OMIYA_HIGASHI', 'B', '大宮東', '大宮東小学校体育館'),
-  'b/tsurugashima-daiichi': route_('LINE_SECRET_B_TSURUGASHIMA_DAIICHI', 'B', '鶴ヶ島第一', '鶴ヶ島第一小学校体育館'),
-  'b/okegawa-nishi': route_('LINE_SECRET_B_OKEGAWA_NISHI', 'B', '桶川西', '桶川西小学校体育館'),
-  'b/kitamoto-higashi': route_('LINE_SECRET_B_KITAMOTO_HIGASHI', 'B', '北本東', '北本東小学校体育館'),
-  'b/kamihira-kita': route_('LINE_SECRET_B_KAMIHIRA_KITA', 'B', '上平北', '上平北小学校体育館'),
+  'b/tsuruse': route_('@701ybbjf', 'LINE_SECRET_B_TSURUSE', 'B', '鶴瀬', '鶴瀬小学校体育館'),
+  'b/meiho': route_('@854rjhva', 'LINE_SECRET_B_MEIHO', 'B', '明峰', '明峰小学校体育館'),
+  'b/omiya-higashi': route_('@153tbebb', 'LINE_SECRET_B_OMIYA_HIGASHI', 'B', '大宮東', '大宮東小学校体育館'),
+  'b/tsurugashima-daiichi': route_('@844cbhoq', 'LINE_SECRET_B_TSURUGASHIMA_DAIICHI', 'B', '鶴ヶ島第一', '鶴ヶ島第一小学校体育館'),
+  'b/okegawa-nishi': route_('@586ywolp', 'LINE_SECRET_B_OKEGAWA_NISHI', 'B', '桶川西', '桶川西小学校体育館'),
+  'b/kitamoto-higashi': route_('@035qecth', 'LINE_SECRET_B_KITAMOTO_HIGASHI', 'B', '北本東', '北本東小学校体育館'),
+  'b/kamihira-kita': route_('@315fqpri', 'LINE_SECRET_B_KAMIHIRA_KITA', 'B', '上平北', '上平北小学校体育館'),
 
-  'c/katayanagi': route_('LINE_SECRET_C_KATAYANAGI', 'C', '片柳', '片柳小学校体育館'),
-  'c/muneoka-daini': route_('LINE_SECRET_C_MUNEOKA_DAINI', 'C', '宗岡第二', '宗岡第二小学校体育館'),
-  'c/kamine': route_('LINE_SECRET_C_KAMINE', 'C', '神根', '神根小学校体育館'),
-  'c/kumagaya-nishi': route_('LINE_SECRET_C_KUMAGAYA_NISHI', 'C', '熊谷西', '熊谷西小学校体育館'),
-  'c/gyoda-nishi': route_('LINE_SECRET_C_GYODA_NISHI', 'C', '行田西', '行田西小学校体育館'),
-  'c/asaka-dai10': route_('LINE_SECRET_C_ASAKA_DAI10', 'C', '朝霞第十', '朝霞第十小学校体育館'),
-  'c/tokorozawa-minami': route_('LINE_SECRET_C_TOKOROZAWA_MINAMI', 'C', '所沢南', '所沢南小学校体育館'),
-  'c/kurohama-minami': route_('LINE_SECRET_C_KUROHAMA_MINAMI', 'C', '黒浜南', '黒浜南小学校体育館'),
+  'c/katayanagi': route_('@121ubobv', 'LINE_SECRET_C_KATAYANAGI', 'C', '片柳', '片柳小学校体育館'),
+  'c/muneoka-daini': route_('@052vkmbc', 'LINE_SECRET_C_MUNEOKA_DAINI', 'C', '宗岡第二', '宗岡第二小学校体育館'),
+  'c/kamine': route_('@404uygmb', 'LINE_SECRET_C_KAMINE', 'C', '神根', '神根小学校体育館'),
+  'c/kumagaya-nishi': route_('@682kagnw', 'LINE_SECRET_C_KUMAGAYA_NISHI', 'C', '熊谷西', '熊谷西小学校体育館'),
+  'c/gyoda-nishi': route_('@560qelug', 'LINE_SECRET_C_GYODA_NISHI', 'C', '行田西', '行田西小学校体育館'),
+  'c/asaka-dai10': route_('@464jkqfz', 'LINE_SECRET_C_ASAKA_DAI10', 'C', '朝霞第十', '朝霞第十小学校体育館'),
+  'c/tokorozawa-minami': route_('@797qzyrp', 'LINE_SECRET_C_TOKOROZAWA_MINAMI', 'C', '所沢南', '所沢南小学校体育館'),
+  'c/kurohama-minami': route_('@933svovx', 'LINE_SECRET_C_KUROHAMA_MINAMI', 'C', '黒浜南', '黒浜南小学校体育館'),
 
-  'd/obukuro-higashi': route_('LINE_SECRET_D_OBUKURO_HIGASHI', 'D', '大袋東', '大袋東小学校体育館'),
-  'd/shimooshi': route_('LINE_SECRET_D_SHIMOOSHI', 'D', '下忍', '下忍小学校体育館'),
-  'd/izumi': route_('LINE_SECRET_D_IZUMI', 'D', '泉', '泉小学校体育館'),
-  'd/yagisaki': route_('LINE_SECRET_D_YAGISAKI', 'D', '八木崎', '八木崎小学校体育館'),
-  'd/nakano': route_('LINE_SECRET_D_NAKANO', 'D', '中野', '中野小学校体育館'),
-  'd/ebinuma': route_('LINE_SECRET_D_EBINUMA', 'D', '海老沼', '海老沼小学校体育館'),
-  'd/komatsu': route_('LINE_SECRET_D_KOMATSU', 'D', '幸松', '幸松小学校体育館'),
-  'd/shima': route_('LINE_SECRET_D_SHIMA', 'D', '島', '島小学校体育館'),
+  'd/obukuro-higashi': route_('@726gczku', 'LINE_SECRET_D_OBUKURO_HIGASHI', 'D', '大袋東', '大袋東小学校体育館'),
+  'd/shimooshi': route_('@247preab', 'LINE_SECRET_D_SHIMOOSHI', 'D', '下忍', '下忍小学校体育館'),
+  'd/izumi': route_('@282brihg', 'LINE_SECRET_D_IZUMI', 'D', '泉', '泉小学校体育館'),
+  'd/yagisaki': route_('@661mxgjz', 'LINE_SECRET_D_YAGISAKI', 'D', '八木崎', '八木崎小学校体育館'),
+  'd/nakano': route_('@291iuvnc', 'LINE_SECRET_D_NAKANO', 'D', '中野', '中野小学校体育館'),
+  'd/ebinuma': route_('@686xzxiw', 'LINE_SECRET_D_EBINUMA', 'D', '海老沼', '海老沼小学校体育館'),
+  'd/komatsu': route_('@007fezwt', 'LINE_SECRET_D_KOMATSU', 'D', '幸松', '幸松小学校体育館'),
+  'd/shima': route_('@001ismpb', 'LINE_SECRET_D_SHIMA', 'D', '島', '島小学校体育館'),
 
-  'e/tsurugashima-fuji': route_('LINE_SECRET_E_TSURUGASHIMA_FUJI', 'E', '鶴ヶ島藤', '鶴ヶ島藤体操＆トランポリンクラブ'),
-  'e/tsurugashima-minami': route_('LINE_SECRET_E_TSURUGASHIMA_MINAMI', 'E', '鶴ヶ島南', '南体操&トランポリンクラブ'),
-  'e/asaka-dai9': route_('LINE_SECRET_E_ASAKA_DAI9', 'E', '朝霞第九', '朝霞第九体操&トランポリンクラブ', '前半'),
+  'e/tsurugashima-fuji': route_('@565heezj', 'LINE_SECRET_E_TSURUGASHIMA_FUJI', 'E', '鶴ヶ島藤', '鶴ヶ島藤体操＆トランポリンクラブ'),
+  'e/tsurugashima-minami': route_('@732hgauo', 'LINE_SECRET_E_TSURUGASHIMA_MINAMI', 'E', '鶴ヶ島南', '南体操&トランポリンクラブ'),
+  'e/asaka-dai9': route_('@246cblhf', 'LINE_SECRET_E_ASAKA_DAI9', 'E', '朝霞第九', '朝霞第九体操&トランポリンクラブ', '前半'),
 });
 
 const LINE_ID_TOKEN_VERIFY_URL = 'https://api.line.me/oauth2/v2.1/verify';
@@ -222,6 +222,17 @@ export default {
       return handleReservationSession_(request, env);
     }
 
+    if (request.method === 'POST' && path === 'api/reservations/chat-receipt') {
+      try {
+        const body = await readJsonBody_(request);
+        const route = requireRoute_(body.route);
+        if (typeof body.requestId !== 'string' || !/^[A-Za-z0-9-]{16,80}$/.test(body.requestId)) throw Error('invalid_request_id');
+        const identity = await readReservationIdentity_(env, route, body);
+        const status = await reservationOutbox_(ctx, route, identity.sub, body.requestId).chatReceiptStatus();
+        return json_({ ok: true, ...status }, 200);
+      } catch (error) { return reservationError_(error); }
+    }
+
     if (request.method === 'POST' && path === 'api/activities/form') {
       return handleActivityForm_(request, env);
     }
@@ -238,9 +249,9 @@ export default {
   },
 };
 
-function route_(secretBinding, team, venue, publicVenue, fixedClass) {
+function route_(basicId, secretBinding, team, venue, publicVenue, fixedClass) {
   return Object.freeze({
-    secretBinding: secretBinding,
+    basicId, secretBinding: secretBinding,
     team: team,
     venue: venue,
     publicVenue: publicVenue,
@@ -322,6 +333,8 @@ async function separateFesEvents_(ctx,env,routeKey,body) {
   const {grandFesKeyword,validKeywordJob}=await import('./grand-fes-queue.js');
   const other=[],mirrored=[];
   for(const event of envelope.events) {
+    // Persist an inbound receipt before acknowledging LINE or queueing unrelated events.
+    if (await isAcceptedReservationReceipt_(ctx, routeKey, event)) continue;
     let lookupEvent=event;
     if(/^グランドフェス(?:テスト)?に申し込みました$/.test(event?.message?.text)) {
       const {acceptReplySignal}=await import('./grand-fes-background-reply.js');
@@ -372,7 +385,7 @@ async function prepareLineForward_(ctx, env, routeKey, body) {
         mirrorAInbox_(ctx,env,routeKey,[event]);
         continue;
       }
-      if (!await isAcceptedReservationReceipt_(ctx, routeKey, event)) events.push(event);
+      events.push(event);
     }
     if(confirmations.length) {
       const {fesGas}=await import('./grand-fes-intake.js');
@@ -442,14 +455,20 @@ export async function consumeLineWebhookBatch_(batch, env, ctx) {
 }
 
 async function isAcceptedReservationReceipt_(ctx, routeKey, event) {
-  if (event?.type !== 'message' || event.message?.type !== 'text' ||
+  if (event?.type !== 'message' || event.message?.type !== 'text' || event.source?.type !== 'user' ||
       !/^U[0-9a-f]{32}$/i.test(String(event.source?.userId || ''))) return false;
-  const text = String(event.message.text || '');
+  const text = String(event.message.text || '').trim().replace(/\r\n/g, '\n');
   if (!text.startsWith('【体験予約を送信しました】\n') && !text.startsWith('【体験キャンセル待ちを申し込みました】\n')) return false;
   const match = text.match(/\n受付番号：FORM-([A-Za-z0-9-]{16,80})$/);
   if (!match) return false;
-  const status = await reservationOutbox_(ctx, routeKey, event.source.userId, match[1]).status();
-  return Boolean(status?.receiptId === 'FORM-' + match[1] && ['pending', 'synced'].includes(status.state));
+  const recipient = text.match(/\n受付先：(@[a-zA-Z0-9._-]+)\n受付番号：FORM-[A-Za-z0-9-]{16,80}$/);
+  // A forwarded link can open in another conversation. Its legacy GAS linker
+  // matches on user and number alone, so do not let it acknowledge this venue.
+  if (recipient && recipient[1] !== ROUTES[routeKey].basicId) return true;
+  const receiptId = 'FORM-' + match[1];
+  const link = { route: routeKey, userId: event.source.userId, messageId: event.message.id,
+    timestamp: event.timestamp, title: text.slice(0, text.indexOf('\n')) };
+  return reservationOutbox_(ctx, routeKey, event.source.userId, match[1]).confirmChatReceipt(receiptId, link);
 }
 
 function reservationAvailabilityCacheKey_(request, routeKey) {
@@ -1729,7 +1748,7 @@ function html_(content) {
 function buildReservationHtml_(liffId) {
   const publicRoutes = {};
   Object.keys(ROUTES).forEach(function (key) {
-    publicRoutes[key] = { venue: ROUTES[key].publicVenue, grades: reservationGrades_(key) };
+    publicRoutes[key] = { venue: ROUTES[key].publicVenue, basicId: ROUTES[key].basicId, grades: reservationGrades_(key) };
   });
   const config = JSON.stringify({
     liffId: String(liffId), routes: publicRoutes, grades: GRADES, classes: CLASSES,
@@ -1766,6 +1785,7 @@ function buildReservationHtml_(liffId) {
   <section class="card" id="formCard">
     <div id="lineStatus" class="status loading" role="status" aria-live="polite">LINEに接続しています。先にお子さまの情報を入力できます。</div>
     <button id="retryLineButton" class="secondary hidden" type="button">LINE接続を再試行する</button>
+    <div id="previousReceipts" aria-live="polite"></div>
     <div id="availabilityStatus" class="status loading" role="status" aria-live="polite">日程・クラスを確認しています。</div>
     <button id="retryAvailabilityButton" class="secondary hidden" type="button">日程・クラスを再取得する</button>
     <div id="status" class="status hidden" role="status" aria-live="polite"></div>
@@ -1784,7 +1804,19 @@ function buildReservationHtml_(liffId) {
       <div class="field"><label for="notes">相談・連絡事項</label><textarea id="notes" name="notes" maxlength="300" placeholder="体操経験や心配なことなど（任意）"></textarea></div>
       <button id="submitButton" class="primary" type="submit" disabled>接続を確認しています…</button>
     </form>
-    <div id="success" class="success hidden"><h2 id="successTitle">予約を受け付けました</h2><p>お手続きは完了です。この画面を閉じて大丈夫です。</p><p id="receiptNumber"></p><p id="chatStatus">担当スタッフが内容を確認後、こちらからLINEいたしますので、しばらくお待ちください。</p><button id="retryChatButton" class="primary hidden" type="button">LINEのトークへ送信する</button><button id="closeButton" class="secondary" type="button">閉じる</button></div>
+    <div id="success" class="success hidden">
+      <h2 id="successTitle">予約を受け付けました</h2><p id="receiptNumber"></p>
+      <p id="chatStatus" role="status" aria-live="polite"></p>
+      <button id="retryChatButton" class="primary hidden" type="button">控えを再送する</button>
+      <div id="manualReceipt" class="hidden">
+        <p>会場の公式トークに控えが表示されていない場合は、入力済みの控えを送信してください。</p>
+        <p><a id="openReceiptChat">会場の公式LINEで控えを送る</a></p>
+        <label for="receiptText" id="manualReceiptLabel"></label><textarea id="receiptText" rows="4" readonly></textarea>
+        <button id="copyReceipt" class="secondary" type="button">控えをコピー</button>
+        <button id="checkReceipt" class="secondary" type="button">受信を再確認する</button>
+      </div>
+      <button id="closeButton" class="secondary hidden" type="button">閉じる</button>
+    </div>
   </section>
 </main>
 <script>
@@ -1813,10 +1845,14 @@ function buildReservationHtml_(liffId) {
   const chatStatus=document.getElementById('chatStatus');
   const retryChatButton=document.getElementById('retryChatButton');
   const closeButton=document.getElementById('closeButton');
+  const manualReceipt=document.getElementById('manualReceipt');
+  const receiptText=document.getElementById('receiptText');
   const MAX_CHILDREN=6;
   let sdkPromise=null;let lineTask=null;let availabilityTask=null;
   let availabilityReady=false;let submitting=false;let completed=false;let preparedRoute='';
   let availabilityProof=null;let policyExpiresAt=0;let receiptTask=null;let receiptSent=false;
+  let receiptConfirmed=false;let receiptCheckTask=null;let receiptCheckTimer=null;let receiptCheckCount=0;
+  let receiptRetryTimer=null;
   let identityProof=null;let identityExpiresAt=0;let identityTask=null;
   let routeKey='';let idToken='';let lineReady=false;let pendingRequestId='';let pendingPayloadKey='';let pendingChatMessage='';let pendingReceptionType='reservation';let availableDates=[];let currentFixedClass='';
 
@@ -1905,6 +1941,7 @@ function buildReservationHtml_(liffId) {
         // Receipt delivery is independent of durable reservation acceptance.
         lineReady=true;lineStatus.classList.add('hidden');markPhase('line-ready');measurePhase('navigation-to-line-ready',0,'line-ready');
         void prepareIdentity().catch(()=>{});
+        void restorePendingReceipts();
       }catch(error){
         lineReady=false;
         const message=error&&error.message;
@@ -2058,7 +2095,7 @@ function buildReservationHtml_(liffId) {
     if(payload.discoverySource)lines.push('クラブを知ったきっかけ：'+payload.discoverySource);
     if(payload.referrer)lines.push('紹介してくれた方：'+payload.referrer);
     if(payload.notes)lines.push('相談・連絡事項：'+payload.notes);
-    return lines.join('\\n').slice(0,4850)+'\\n受付番号：FORM-'+payload.requestId;
+    return lines.join('\\n').slice(0,4850)+'\\n受付先：'+route.basicId+'\\n受付番号：FORM-'+payload.requestId;
   }
   function sendReservationToChat(message){
     // Keep one receipt operation even if its UI watchdog fires; a timeout does
@@ -2075,18 +2112,100 @@ function buildReservationHtml_(liffId) {
     })().finally(()=>{receiptTask=null});
     return receiptTask;
   }
-  async function deliverReceipt(){
-    retryChatButton.classList.add('hidden');
-    chatStatus.textContent='受付済みです。LINEのトークへ控えを送っています…';
-    const delayed=setTimeout(()=>{if(!receiptSent)chatStatus.textContent='受付済みです。LINEの控えの送信に時間がかかっています。予約を送り直す必要はありません。'},4000);
+  function receiptStorageKey(id){return 'trial-chat:'+routeKey+':'+id}
+  function rememberReceipt(id,type){
+    try{localStorage.setItem(receiptStorageKey(id),JSON.stringify({at:Date.now(),type}))}catch(_){}
+  }
+  function forgetReceipt(id){try{localStorage.removeItem(receiptStorageKey(id))}catch(_){}}
+  function officialChatLink(text){
+    return 'https://line.me/R/oaMessage/'+encodeURIComponent(CONFIG.routes[routeKey].basicId)+'/?'+encodeURIComponent(text);
+  }
+  async function readChatReceipt(id){
+    return postJson('/api/reservations/chat-receipt',{
+      route:routeKey,requestId:id,identityProof:await prepareIdentity()
+    },{attempts:1,timeoutMs:5000});
+  }
+  async function restorePendingReceipts(){
     try{
+      const prefix=receiptStorageKey(''),box=document.getElementById('previousReceipts');
+      const keys=Object.keys(localStorage).filter(key=>key.startsWith(prefix));
+      for(const key of keys){
+        const id=key.slice(prefix.length),ref=JSON.parse(localStorage.getItem(key));
+        if(!ref || !Number.isFinite(ref.at) || Date.now()-ref.at>7*86400000 || !/^[a-zA-Z0-9-]{16,80}$/.test(id)){forgetReceipt(id);continue}
+        const info=await readChatReceipt(id);
+        if(info.received){forgetReceipt(id);continue}
+        if(!info.known || completed || submitting)continue;
+        const link=document.createElement('a'),p=document.createElement('p');
+        const title=ref.type==='waitlist'?'【体験キャンセル待ちを申し込みました】':'【体験予約を送信しました】';
+        link.href=officialChatLink(title+'\\n受付先：'+CONFIG.routes[routeKey].basicId+'\\n受付番号：FORM-'+id);
+        link.textContent='前回の控えを会場の公式LINEで送る';
+        p.textContent='前回の申込みは受付済みです。控えの受信を確認できていません。';
+        p.appendChild(link);box.appendChild(p);
+      }
+    }catch(_){/* Receipt recovery is optional when browser storage or the network is unavailable. */}
+  }
+  function showManualReceipt(){
+    if(receiptConfirmed)return;
+    const venue=CONFIG.routes[routeKey];
+    const lines=pendingChatMessage.split('\\n');
+    const childIndex=lines.indexOf('お子さま：');
+    const summary=[...lines.slice(0,childIndex<0?1:childIndex),...lines.slice(-2)].join('\\n');
+    document.getElementById('openReceiptChat').href=officialChatLink(summary);
+    document.getElementById('manualReceiptLabel').textContent='予約内容も一緒に送りたい場合は、以下を「'+venue.venue+'」の公式トークにコピーしてください。';
+    receiptText.value=pendingChatMessage;
+    manualReceipt.classList.remove('hidden');
+  }
+  function confirmReceipt(){
+    receiptConfirmed=true;
+    forgetReceipt(pendingRequestId);
+    clearTimeout(receiptCheckTimer);
+    clearTimeout(receiptRetryTimer);
+    retryChatButton.classList.add('hidden');manualReceipt.classList.add('hidden');
+    chatStatus.textContent='公式LINEで控えを受信しました。この画面を閉じて大丈夫です。'+successMessage(pendingReceptionType);
+    closeButton.classList.remove('hidden');
+    markPhase('receipt-confirmed');
+  }
+  function checkChatReceipt(){
+    if(receiptConfirmed)return Promise.resolve(true);
+    if(receiptCheckTask)return receiptCheckTask;
+    receiptCheckTask=(async()=>{
+      const data=await readChatReceipt(pendingRequestId);
+      if(data.received===true)confirmReceipt();
+      return receiptConfirmed;
+    })().finally(()=>{receiptCheckTask=null});
+    return receiptCheckTask;
+  }
+  function scheduleReceiptCheck(delay){
+    clearTimeout(receiptCheckTimer);
+    if(receiptConfirmed)return;
+    receiptCheckTimer=setTimeout(async()=>{
+      try{if(await checkChatReceipt())return}catch(_){}
+      if(++receiptCheckCount<10)scheduleReceiptCheck(3000);
+      else showManualReceipt();
+    },delay);
+  }
+  async function deliverReceipt(retry){
+    if(receiptConfirmed)return;
+    clearTimeout(receiptRetryTimer);
+    retryChatButton.disabled=true;retryChatButton.classList.add('hidden');
+    chatStatus.textContent='予約は受付済みです。公式LINEに控えが届くまで、この画面を開いたままお待ちください。';
+    receiptCheckCount=0;scheduleReceiptCheck(1500);
+    const delayed=setTimeout(showManualReceipt,4000);
+    try{
+      if(retry && await checkChatReceipt())return;
       await sendReservationToChat(pendingChatMessage);
-      chatStatus.textContent=successMessage(pendingReceptionType);
-      retryChatButton.classList.add('hidden');
-    }catch(_){
-      chatStatus.textContent='受付済みです。LINEの控えだけ送信できませんでした。下のボタンから控えを再送できます。';
-      retryChatButton.disabled=false;retryChatButton.textContent='LINEの控えを送信する';retryChatButton.classList.remove('hidden');
-    }finally{clearTimeout(delayed)}
+      if(!receiptConfirmed)scheduleReceiptCheck(0);
+    }catch(error){
+      if(receiptConfirmed)return;
+      chatStatus.textContent='予約は受付済みです。公式LINEで控えを確認できていません。控えだけを再送できます。';
+      retryChatButton.classList.remove('hidden');showManualReceipt();
+      if(!retry && !['OPEN_FROM_OFFICIAL_ACCOUNT_CHAT','CHAT_MESSAGE_PERMISSION_REQUIRED'].includes(error?.message)){
+        receiptRetryTimer=setTimeout(()=>{if(!receiptConfirmed&&!receiptTask&&!receiptSent)void deliverReceipt(true)},8000);
+      }
+    }finally{
+      clearTimeout(delayed);retryChatButton.disabled=false;
+      if(receiptSent && !receiptConfirmed)setTimeout(showManualReceipt,4000);
+    }
   }
   function successMessage(type){return type==='waitlist'?'空きが出ましたら、キャンセル待ちの申込順にLINEでご案内します。空きが出るまでは体験には参加できません。':'担当スタッフが内容を確認後、こちらからLINEいたしますので、しばらくお待ちください。'}
   function showReservationSuccess(data,type){
@@ -2096,7 +2215,7 @@ function buildReservationHtml_(liffId) {
     document.getElementById('success').classList.remove('hidden');
     successTitle.textContent=type==='waitlist'?'キャンセル待ちを受け付けました':'予約を受け付けました';
     document.getElementById('receiptNumber').textContent=data.receiptId?'受付番号：'+data.receiptId:'';
-    retryChatButton.classList.add('hidden');closeButton.classList.remove('hidden');
+    retryChatButton.classList.add('hidden');closeButton.classList.add('hidden');
     markPhase('accepted-visible');
   }
   function showForm(availability){
@@ -2141,6 +2260,7 @@ function buildReservationHtml_(liffId) {
       const receiptMessage=buildReservationChatMessage(payload);
       markPhase('submit-start');
       payload.identityProof=await prepareIdentity();
+      rememberReceipt(pendingRequestId,receptionType);
       const data=await postJson('/api/reservations',payload,{attempts:2,timeoutMs:8000,onRetry:()=>{setStatus('通信を確認しています。予約が重複することはありません。','loading')}});
       completed=true;markPhase('saved');
       showReservationSuccess(data,receptionType);
@@ -2160,8 +2280,16 @@ function buildReservationHtml_(liffId) {
       submitButton.disabled=false;submitButton.textContent=receptionType==='waitlist'?'同じ内容でもう一度確認する':'同じ内容でもう一度確認する';
     }
   });
-  retryChatButton.addEventListener('click',()=>{if(pendingChatMessage&&!receiptTask&&!receiptSent)void deliverReceipt()});
-  closeButton.addEventListener('click',()=>{if(window.liff&&liff.isInClient())liff.closeWindow();else location.href='about:blank'});
+  retryChatButton.addEventListener('click',()=>{if(!retryChatButton.disabled&&pendingChatMessage&&!receiptTask&&!receiptSent)void deliverReceipt(true)});
+  document.getElementById('copyReceipt').addEventListener('click',async()=>{
+    try{await navigator.clipboard.writeText(receiptText.value);if(!receiptConfirmed)chatStatus.textContent='控えをコピーしました。会場の公式LINEトークに貼り付けて送信してください。'}
+    catch(_){receiptText.focus();receiptText.select();if(!receiptConfirmed)chatStatus.textContent='控えの文章を選択しました。コピーして会場の公式LINEに送信してください。'}
+  });
+  document.getElementById('checkReceipt').addEventListener('click',async()=>{
+    try{if(await checkChatReceipt())return}catch(_){}
+    if(!receiptConfirmed){chatStatus.textContent='まだ受信を確認できていません。予約は受付済みです。';receiptCheckCount=0;scheduleReceiptCheck(3000)}
+  });
+  closeButton.addEventListener('click',()=>{if(receiptConfirmed){if(window.liff&&liff.isInClient())liff.closeWindow();else location.href='about:blank'}});
   retryLineButton.addEventListener('click',()=>connectLine());
   retryAvailabilityButton.addEventListener('click',()=>loadAvailability());
   form.addEventListener('input',()=>{if(lineReady&&!completed&&(!identityProof||Date.now()>=identityExpiresAt-30000))void prepareIdentity().catch(()=>{})});

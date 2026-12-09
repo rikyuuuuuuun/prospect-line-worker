@@ -47,7 +47,7 @@ it('retries the exact same payload after a lost acknowledgement; clears personal
   expect((await object.status()).state).toBe('synced');
   await runInDurableObject(object, async (_, state) => {
     expect((await state.storage.get('record')).payload).toBeUndefined();
-    expect(await state.storage.getAlarm()).toBeNull();
+    expect(await state.storage.getAlarm()).toEqual(await state.storage.get('chatDueAt'));
   });
   expect((await object.accept('test-route', data)).duplicate).toBe(true);
 });
@@ -113,4 +113,33 @@ it('runs a durable synthetic probe without forwarding or creating a booking', as
   await runDurableObjectAlarm(object);
   expect((await object.probeStatus()).state).toBe('synced');
   expect(network).not.toHaveBeenCalled();
+});
+
+it('monitors a lost phone after GAS success, and links a late manual receipt without resubmitting the booking', async () => {
+  const data=payload(), object=stub();
+  const receipt=await object.accept('a/kamekubo',data);
+  network.mockImplementationOnce(async()=>Response.json({ok:true}));
+  await runDurableObjectAlarm(object);
+  expect((await object.status()).state).toBe('synced');
+  await evictDurableObject(object);
+  await runInDurableObject(object,async(_,state)=>state.storage.put('chatDueAt',Date.now()-1000));
+  await runDurableObjectAlarm(object);
+  const health=await exports.default.fetch('https://fixture.invalid/health/reservation-delivery');
+  expect(await health.json()).toEqual({ok:false,state:'recent_missing_chat_receipt'});
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:false});
+  const link={route:'a/kamekubo',userId:data.lineUserId,messageId:'12345',timestamp:Date.now(),title:'【体験予約を送信しました】'};
+  expect(await object.confirmChatReceipt(receipt.receiptId,link)).toBe(true);
+  expect(await object.confirmChatReceipt(receipt.receiptId,link)).toBe(true);
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:true});
+  network.mockImplementationOnce(async()=>Response.json({ok:false})).mockImplementationOnce(async()=>Response.json({ok:true,chatReceipts:1}));
+  await runDurableObjectAlarm(object);
+  await runDurableObjectAlarm(object);
+  const contents=network.mock.calls.map(call=>JSON.parse(call[1].body));
+  expect(contents.filter(v=>v.source==='reservation_form')).toHaveLength(1);
+  expect(contents[1].events[0].message).toEqual({type:'text',id:'12345',text:link.title+'\n受付番号：'+receipt.receiptId});
+  expect(contents[2]).toEqual(contents[1]);
+  await runInDurableObject(object,async(_,state)=>{
+    expect(await state.storage.get('chatLink')).toBeUndefined();
+    expect(await state.storage.getAlarm()).toBeNull();
+  });
 });

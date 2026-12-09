@@ -100,8 +100,18 @@ async function webhook(events, valid=true) {
 
 it('a verified early LINE receipt is acknowledged without racing a second GAS intake',async()=>{
   const data=await booking();await post('/api/reservations',data);
-  const receipt={type:'message',source:{userId},message:{type:'text',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-'+data.requestId}};
+  const receipt={type:'message',source:{type:'user',userId},message:{type:'text',id:'12345',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-'+data.requestId}};
+  const status=()=>post('/api/reservations/chat-receipt',data).then(r=>r.json());
+  expect((await status()).received).toBe(false);
+  const wrongVenue={...receipt,message:{...receipt.message,text:'【体験予約を送信しました】\n受付先：@555byzyl\n受付番号：FORM-'+data.requestId}};
+  expect((await webhook([wrongVenue])).status).toBe(200);
+  expect((await status()).received).toBe(false);
+  expect((await webhook([receipt],false)).status).toBe(401);
+  expect((await status()).received).toBe(false);
   expect((await webhook([receipt])).status).toBe(200);
+  expect((await status()).received).toBe(true);
+  const otherUser=await sign('prospect-reservation-session-v1',{route,aud:env.LINE_LOGIN_CHANNEL_ID,sub:'U'+'2'.repeat(32),expiresAt:Date.now()+900000});
+  expect((await(await post('/api/reservations/chat-receipt',{...data,identityProof:otherUser})).json()).received).toBe(false);
   expect(network).not.toHaveBeenCalled();
   expect((await webhook([receipt],false)).status).toBe(401);
   expect(network).not.toHaveBeenCalled();
@@ -109,7 +119,7 @@ it('a verified early LINE receipt is acknowledged without racing a second GAS in
 
 it('ordinary chat in a batch still reaches GAS; an unknown or different sender receipt is not discarded',async()=>{
   const data=await booking();await post('/api/reservations',data);
-  const receipt={type:'message',source:{userId},message:{type:'text',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-'+data.requestId}};
+  const receipt={type:'message',source:{type:'user',userId},message:{type:'text',text:'【体験予約を送信しました】\nsynthetic\n受付番号：FORM-'+data.requestId}};
   const chat={type:'message',source:{userId},message:{type:'text',text:'ordinary synthetic chat'}};
   network.mockImplementation(async()=>Response.json({ok:true}));
   const queued=vi.spyOn(env.LINE_WEBHOOK_QUEUE,'send').mockResolvedValue(undefined);
