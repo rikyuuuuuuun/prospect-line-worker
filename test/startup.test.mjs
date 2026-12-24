@@ -239,14 +239,14 @@ test('slow receipt permission never delays durable acceptance or permits duplica
   const b=browser(t,{permission:()=>permission.promise,fetch:async path=>path==='/api/reservations'?save.promise:Response.json(good())});await settle();fillWaitlist(b);
   b.event('reservationForm','submit');b.event('reservationForm','submit');await settle();
   assert.equal(b.calls.filter(x=>x==='/api/reservations').length,1);
-  assert.equal(b.calls.includes('permission'),false);
+  assert.equal(b.calls.includes('permission'),true);assert.equal(b.calls.includes('chat'),false);
   assert.equal(b.element('success').classList.contains('hidden'),true);
   save.resolve(Response.json({ok:true,receiptId:'fixture'}));await settle();
   assert.equal(b.element('success').classList.contains('hidden'),false);
   assert.equal(b.element('closeButton').classList.contains('hidden'),true);
   assert.equal(b.calls.filter(x=>x==='permission').length,1);
   assert.equal(b.calls.includes('chat'),false);
-  b.fire(4000);assert.match(b.element('chatStatus').textContent,/受付済み/);
+  b.fire(2000);assert.match(b.element('chatStatus').textContent,/受付済み/);
   b.event('reservationForm','submit');await settle();assert.equal(b.calls.filter(x=>x==='/api/reservations').length,1);
   permission.resolve({state:'granted'});await settle();assert.equal(b.calls.filter(x=>x==='chat').length,1);
 });
@@ -254,7 +254,7 @@ test('pending chat receipt cannot be duplicated after watchdog; late success rec
   const chat=deferred();const b=browser(t,{chat:()=>chat.promise});await settle();fillWaitlist(b);
   b.event('reservationForm','submit');await settle();
   assert.equal(b.element('success').classList.contains('hidden'),false);
-  b.fire(4000);b.event('retryChatButton','click');b.event('retryChatButton','click');await settle();
+  b.fire(2000);b.event('retryChatButton','click');b.event('retryChatButton','click');await settle();
   assert.equal(b.calls.filter(x=>x==='chat').length,1);
   chat.resolve();await settle();assert.ok(b.marks.includes('reservation:receipt-sent'));
   assert.equal(b.element('retryChatButton').classList.contains('hidden'),true);
@@ -334,7 +334,7 @@ test('a lost send is retried once; a delayed signed receipt prevents a second po
     path==='/api/reservations/chat-receipt'?Response.json({ok:true,known:true,received}):Response.json(good())});
   await settle();fillWaitlist(b);b.event('reservationForm','submit');await settle();
   assert.equal(sends,1);
-  received=true;b.fire(8000);await settle();
+  received=true;b.fire(1500);await settle();
   assert.equal(sends,1);assert.equal(b.element('closeButton').classList.contains('hidden'),false);
 });
 
@@ -380,7 +380,7 @@ test('a resolved SDK call is not a signed receipt; returning online checks witho
     Response.json({ok:true,known:true,received}):Response.json(good())});
   await settle();fillWaitlist(b);b.event('reservationForm','submit');await settle();
   assert.match(b.element('successTitle').textContent,/閉じない/);
-  b.fire(4000);await settle();
+  b.fire(2000);await settle();
   assert.match(b.element('successTitle').textContent,/控えを確認/);
   received=true;b.dom.dispatchEvent(new b.dom.Event('online'));await settle();
   assert.match(b.element('successTitle').textContent,/キャンセル待ちを受け付け/);
@@ -391,7 +391,7 @@ test('a resolved SDK call is not a signed receipt; returning online checks witho
 test('manual handoff during permission wait prevents late automatic send',async t=>{
   const permission=deferred(),b=browser(t,{permission:()=>permission.promise});
   await settle();fillWaitlist(b);b.event('reservationForm','submit');await settle();
-  b.fire(4000);b.event('openReceiptChat','click');
+  b.fire(2000);b.event('openReceiptChat','click');
   permission.resolve({state:'granted'});await settle();
   assert.equal(b.calls.includes('chat'),false);
   assert.equal(b.element('closeButton').classList.contains('hidden'),true);
