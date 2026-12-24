@@ -65,16 +65,28 @@ export class ReservationOutbox extends DurableObject {
       // Storage transaction includes the alarm. A response never acknowledges a
       // booking whose durable retry schedule failed to commit.
       await txn.put('record', record);
-      // Retain only the recipient until the signed receipt or the five-minute check.
-      await txn.put('contactTarget',payload.lineUserId);
-      await txn.put('chatDueAt', record.acceptedAt + CHAT_RECEIPT_GRACE_MS);
-      await txn.setAlarm(Date.now() + 1000);
+      const received=await txn.get('chatReceivedAt');
+      if(!received){
+        await txn.put('contactTarget',payload.lineUserId);
+        await txn.put('chatDueAt',record.acceptedAt+CHAT_RECEIPT_GRACE_MS);
+      }
+      // The signed LINE message normally starts GAS sync. A missing webhook
+      // must not discard the backup or disable the existing five-minute monitor.
+      const waitForChat=payload.requestId.startsWith('CF-')&&!received;
+      await txn.setAlarm(Date.now()+(waitForChat?30000:1000));
       return { ok: true, receiptId: record.receiptId, duplicate: false, acceptedAt: record.acceptedAt };
     });
   }
 
   async alarm() {
-    const record = await this.ctx.storage.get('record');
+    // Only a minimal message link is kept if the phone closed before form sync.
+    const record = await this.ctx.storage.transaction(async txn=>{
+      const current=await txn.get('record');
+      if(!current && await txn.get('chatReceivedAt')){
+        await txn.delete('chatLink');await txn.delete('chatReceivedAt');
+      }
+      return current;
+    });
     const chatDueAt = await this.ctx.storage.get('chatDueAt');
     if (record?.kind === 'booking' && chatDueAt && Date.now() >= chatDueAt) {
       await this.ctx.storage.setAlarm(Date.now() + 60000);
@@ -253,7 +265,17 @@ export class ReservationOutbox extends DurableObject {
   async confirmChatReceipt(receiptId, link) {
     return this.ctx.storage.transaction(async txn => {
       const record = await txn.get('record');
-      if (record?.kind !== 'booking' || record.receiptId !== receiptId) return false;
+      if(!record){
+        // Scoped by signed webhook route + sender + request ID, never by a client flag.
+        if(!/^FORM-CF-[a-f0-9-]{32,36}$/i.test(receiptId)||!link?.messageId||!link.userId||!link.route)return false;
+        if(!await txn.get('chatReceivedAt')){
+          await txn.put('chatReceivedAt',Date.now());
+          await txn.put('chatLink',link);
+          await txn.setAlarm(Date.now()+CHAT_INCIDENT_WINDOW_MS);
+        }
+        return true;
+      }
+      if(record.kind!=='booking'||record.receiptId!==receiptId)return false;
       if (await txn.get('chatReceivedAt')) return true;
       const receivedAt = Date.now();
       await txn.put('chatReceivedAt', receivedAt);
@@ -263,7 +285,8 @@ export class ReservationOutbox extends DurableObject {
       if (link?.messageId) {
         // The existing GAS receipt linker needs only these fields, never the children's details.
         await txn.put('chatLink', link);
-        if (record.state === 'synced') await txn.setAlarm(Date.now() + 1000);
+        if(record.state==='synced'||(record.state==='pending'&&!record.attempts&&receiptId.startsWith('FORM-CF-')))
+          await txn.setAlarm(Date.now()+1000);
       }
       return true;
     });
