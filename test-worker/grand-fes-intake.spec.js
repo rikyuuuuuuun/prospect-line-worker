@@ -3,7 +3,8 @@ import {reset,runInDurableObject,runDurableObjectAlarm} from 'cloudflare:test';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {contracts} from '../fixtures/grand-fes-order-contract.mjs';
 
-const at=Date.parse('2026-12-20T12:00:00+09:00');
+// workerd schedules alarms against wall time even when Date.now is mocked.
+const at=Math.max(Date.parse('2026-12-20T12:00:00+09:00'),Date.now()+86400000);
 const id=n=>'U'+n.toString(16).padStart(32,'0');
 const code=n=>n.toString(16).padStart(32,'0');
 const stub=()=>exports.GrandFesIntake.getByName('grand-fes-2027:live');
