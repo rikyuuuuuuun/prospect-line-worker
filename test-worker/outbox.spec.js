@@ -231,3 +231,45 @@ it('no push for the wrong official account or after a signed receipt',async()=>{
     expect(network.mock.calls.some(([url])=>String(url).endsWith('/push'))).toBe(false);
   }
 });
+
+it('a missing signed receipt at three seconds offers a matching one-tap receipt even before GAS sync',async()=>{
+  const object=stub(),data={...payload(),receptionType:'waitlist'};
+  const receipt=await object.accept('b/tsuruse',data);
+  expect(await object.checkEarlyContact()).toBe('not_due');
+  await runInDurableObject(object,async(_,state)=>{
+    expect(await state.storage.get('earlyDueAt')).toBe(receipt.acceptedAt+3000);
+    await state.storage.put('earlyDueAt',Date.now()-1);
+  });
+  const posts=[];
+  network.mockImplementation(async(url,opts)=>{
+    if(String(url).endsWith('/token'))return Response.json({access_token:'fixture'});
+    if(String(url).endsWith('/info'))return Response.json({basicId:'@701ybbjf'});
+    if(String(url).endsWith('/push'))posts.push(JSON.parse(opts.body));
+    return Response.json({ok:true,receiptAlert:'sent'});
+  });
+  expect(await object.checkEarlyContact()).toBe('accepted');
+  expect(posts).toHaveLength(1);
+  const message=posts[0].messages[0];
+  expect(message.text).toContain(receipt.receiptId);
+  expect(message.quickReply.items[0].action).toEqual({type:'message',label:'控えを送る',
+    text:'【体験キャンセル待ちを申し込みました】\n受付先：@701ybbjf\n受付番号：'+receipt.receiptId});
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:false});
+  await runDurableObjectAlarm(object);
+  await runInDurableObject(object,async(_,state)=>state.storage.put('chatDueAt',Date.now()-1));
+  await runDurableObjectAlarm(object);
+  expect(posts).toHaveLength(1);
+});
+
+it('durable fast fallback survives eviction and is cancelled by a signed receipt',async()=>{
+  const object=stub(),receipt=await object.accept('b/tsuruse',payload());
+  network.mockResolvedValueOnce(Response.json({ok:true}));
+  await runDurableObjectAlarm(object);
+  await evictDurableObject(object);
+  await runInDurableObject(object,async(_,state)=>{
+    expect(await state.storage.getAlarm()).toEqual(receipt.acceptedAt+3000);
+  });
+  await object.confirmChatReceipt(receipt.receiptId);
+  await runDurableObjectAlarm(object);
+  expect(network).toHaveBeenCalledTimes(1);
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:true});
+});
