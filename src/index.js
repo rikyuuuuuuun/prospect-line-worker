@@ -837,7 +837,7 @@ function reservationOutbox_(ctx, routeKey, userId, requestId) {
 }
 
 async function storeReservation_(env, ctx, routeKey, payload) {
-  const result = await reservationOutbox_(ctx, routeKey, payload.lineUserId, payload.requestId).accept(routeKey, payload);
+  const result = await reservationOutbox_(ctx, routeKey, payload.lineUserId, payload.requestId).accept(routeKey, payload, ROUTES[routeKey].publicVenue);
   if (!result || result.ok !== true || !result.receiptId) throw new Error('reservation_storage_unavailable');
   return result;
 }
@@ -1819,6 +1819,7 @@ function buildReservationHtml_(liffId) {
       <div id="manualReceipt" class="hidden">
         <p>トークに控えがない場合だけ、下のリンクを開き、入力済みの文をそのまま送信してください。再申込みは不要です。</p>
         <p><a id="openReceiptChat" style="display:block;padding:14px;background:#087344;color:white;border-radius:10px;text-align:center">会場の公式LINEを開いて控えを送る</a></p>
+        <p>約2分後に公式LINEから控えが届いた場合は、そのトークにスタンプを1つお送りください。</p>
         <label for="receiptText" id="manualReceiptLabel"></label><textarea id="receiptText" rows="4" readonly></textarea>
         <button id="copyReceipt" class="secondary" type="button">控えをコピー</button>
         <button id="checkReceipt" class="secondary" type="button">受信を再確認する</button>

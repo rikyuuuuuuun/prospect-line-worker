@@ -274,3 +274,53 @@ it('an orphan chat link expires without creating a booking or sending a push',as
   expect(await object.chatReceiptStatus()).toEqual({known:false,received:false});
   expect(network).not.toHaveBeenCalled();
 });
+
+it.each([false,true])('only a missing receipt at two minutes sends a stamp request, received %s',async received=>{
+  const object=stub(),data={...payload(),requestId:'CF-'+crypto.randomUUID(),className:'前半',
+    children:[{name:'例示 太郎',grade:'1年生'}],notes:'private notes',referrer:'third party'};
+  const booking=await object.accept('b/tsuruse',data,'鶴瀬小学校体育館');
+  const posts=[];
+  network.mockImplementation(async(url,options)=>{
+    if(String(url).endsWith('/token'))return Response.json({access_token:'fixture'});
+    if(String(url).endsWith('/info'))return Response.json({basicId:'@701ybbjf'});
+    if(String(url).endsWith('/push'))posts.push(JSON.parse(options.body));
+    return Response.json({ok:true,receiptAlert:'sent',chatReceipts:1});
+  });
+  await runDurableObjectAlarm(object);
+  await evictDurableObject(object);
+  await runInDurableObject(object,async(instance,state)=>{
+    expect(await state.storage.getAlarm()).toBe(booking.acceptedAt+120000);
+    expect(await instance.sendContact(await state.storage.get('record'))).toBe('not_due');
+  });
+  expect(posts).toHaveLength(0);
+  if(received)await object.confirmChatReceipt(booking.receiptId,{userId:data.lineUserId,route:'b/tsuruse',
+    timestamp:Date.now(),title:'【体験予約を送信しました】',messageId:'6789'});
+  else await runInDurableObject(object,async(_,state)=>state.storage.put('contactDueAt',Date.now()-1));
+  await runDurableObjectAlarm(object);
+  expect(posts).toHaveLength(received?0:1);
+  if(!received){
+    expect(posts[0]).toEqual({to:data.lineUserId,messages:[{type:'text',text:
+      '【体験予約を受け付けました】\n\n会場：鶴瀬小体育館\n氏名：例示 太郎様\n学年：小学1年生\n体験日：10月1日\n希望クラス：前半\n\nお申込みありがとうございます！\n\n担当スタッフからご案内をお送りするため、お手数ですがこちらのトークにスタンプを1つお送りください😊'}]});
+    await runInDurableObject(object,async(_,state)=>{
+      expect(await state.storage.getAlarm()).toBe(booking.acceptedAt+300000);
+      await state.storage.put('chatDueAt',Date.now()-1);
+    });
+    await runDurableObjectAlarm(object);
+    expect(posts).toHaveLength(1);
+  }
+  await runInDurableObject(object,async(_,state)=>{
+    for(const key of ['contactTarget','contactReceipt','contactDueAt'])expect(await state.storage.get(key)).toBeUndefined();
+  });
+});
+
+it('waitlist family receipt keeps grades separate and makes no date promise',async()=>{
+  const object=stub(),data={...payload(),receptionType:'waitlist',experienceDate:'',
+    children:[{name:'太郎',grade:'年長'},{name:'花子',grade:'中学1年生'}]};
+  await object.accept('b/tsuruse',data,'鶴瀬小学校体育館');
+  await runInDurableObject(object,async(_,state)=>{
+    const text=await state.storage.get('contactReceipt');
+    expect(text).toContain('【体験キャンセル待ちを受け付けました】');
+    expect(text).toContain('氏名：太郎様\n学年：年長\n氏名：花子様\n学年：中学1年生');
+    expect(text).toContain('体験日：未定（キャンセル待ち）');
+  });
+});

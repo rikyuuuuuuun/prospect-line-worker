@@ -43,11 +43,26 @@ const CONTACT_ROUTES = {
   "e/tsurugashima-minami": ["2012899713","@732hgauo","LINE_SECRET_E_TSURUGASHIMA_MINAMI"],
   "e/asaka-dai9": ["2012899714","@246cblhf","LINE_SECRET_E_ASAKA_DAI9"]
 };
-const CONTACT_TEXT='お申込みは受付済みです。こちらのトークに「確認」と一言ご返信ください。再申込みは不要です。';
+const CONTACT_DELAY_MS=2*60*1000;
+const STAMP_REQUEST='担当スタッフからご案内をお送りするため、お手数ですがこちらのトークにスタンプを1つお送りください😊';
+
+function contactReceipt(venue,payload){
+  const waiting=payload.receptionType==='waitlist';
+  const title=waiting?'【体験キャンセル待ちを受け付けました】':'【体験予約を受け付けました】';
+  const lines=[title,'','会場：'+venue.replace(/小学校体育館$/,'小体育館')];
+  for(const child of payload.children){
+    const grade=/^[1-6]年生$/.test(child.grade)?'小学'+child.grade:child.grade;
+    lines.push('氏名：'+child.name.replace(/様$/,'')+'様','学年：'+grade);
+  }
+  const [,month,day]=payload.experienceDate.split('-');
+  lines.push('体験日：'+(waiting?'未定（キャンセル待ち）':Number(month)+'月'+Number(day)+'日'),
+    '希望クラス：'+payload.className,'','お申込みありがとうございます！','',STAMP_REQUEST);
+  return lines.join('\n');
+}
 
 // One object per reservation. Never persist LINE ID tokens or forwarding secrets.
 export class ReservationOutbox extends DurableObject {
-  async accept(route, payload) {
+  async accept(route, payload, venue) {
     if (!this.env.GAS_WEBHOOK_URL || !this.env.GAS_FORWARD_KEY) throw new Error('gas_not_configured');
     if (payload?.source !== 'reservation_form' || !/^[A-Za-z0-9-]{16,80}$/.test(payload.requestId || '') || !/^U[0-9a-f]{32}$/i.test(payload.lineUserId || '')) throw new Error('invalid_request');
     // A LINE display-name change does not turn an unchanged retry into a new booking.
@@ -68,6 +83,12 @@ export class ReservationOutbox extends DurableObject {
       const received=await txn.get('chatReceivedAt');
       if(!received){
         await txn.put('contactTarget',payload.lineUserId);
+        // The server supplies the public venue name. Never use a client-supplied
+        // destination or include referral, free-text notes or other family data.
+        if(venue){
+          await txn.put('contactReceipt',contactReceipt(venue,payload));
+          await txn.put('contactDueAt',record.acceptedAt+CONTACT_DELAY_MS);
+        }
         await txn.put('chatDueAt',record.acceptedAt+CHAT_RECEIPT_GRACE_MS);
       }
       // The signed LINE message normally starts GAS sync. A missing webhook
@@ -88,6 +109,12 @@ export class ReservationOutbox extends DurableObject {
       return current;
     });
     const chatDueAt = await this.ctx.storage.get('chatDueAt');
+    const contactDueAt=await this.ctx.storage.get('contactDueAt');
+    if(record?.kind==='booking' && contactDueAt && Date.now()>=contactDueAt && chatDueAt && Date.now()<chatDueAt){
+      // Preserve the five-minute incident monitor across an interrupted LINE call.
+      await this.ctx.storage.setAlarm(Math.min(chatDueAt,Date.now()+60000));
+      await this.sendContact(record,true);
+    }
     if (record?.kind === 'booking' && chatDueAt && Date.now() >= chatDueAt) {
       await this.ctx.storage.setAlarm(Date.now() + 60000);
       const contactTask=this.sendContact(record).catch(()=> 'storage_error');
@@ -124,7 +151,8 @@ export class ReservationOutbox extends DurableObject {
       const nextAttempt = Date.now() + Math.max(30000, delay);
       const due = await txn.get('chatDueAt');
       const nextAlert = due > Date.now() ? due : Date.now() + 60000;
-      await txn.setAlarm(due ? Math.min(nextAlert, nextAttempt) : nextAttempt);
+      const contact=await txn.get('contactDueAt');
+      await txn.setAlarm(Math.min(nextAttempt,due?nextAlert:Infinity,contact||Infinity));
     });
     try {
       const result = await this.forwardToGas(record.route, record.payload);
@@ -136,7 +164,7 @@ export class ReservationOutbox extends DurableObject {
           receiptId: record.receiptId, route: record.route, acceptedAt: record.acceptedAt, completedAt: Date.now(), attempts });
         const due = await txn.get('chatDueAt');
         if (await txn.get('chatLink')) await txn.setAlarm(Date.now() + 1000);
-        else if (due) await txn.setAlarm(due > Date.now() ? due : Date.now() + 60000);
+        else if (due) await txn.setAlarm(Math.min((await txn.get('contactDueAt'))||Infinity,due>Date.now()?due:Date.now()+60000));
         else await txn.deleteAlarm();
       });
       console.log(JSON.stringify({ event: 'reservation_synced', receiptId: record.receiptId, route: record.route, attempts }));
@@ -156,12 +184,16 @@ export class ReservationOutbox extends DurableObject {
     }
   }
 
-  async sendContact(record) {
+  async sendContact(record,early=false) {
     const storage=this.ctx.storage;
     const previous=await storage.get('contactOutcome');
     if(previous)return previous;
     const target=await storage.get('contactTarget');
     if(!target||await storage.get('chatReceivedAt'))return 'skipped';
+    const due=await storage.get('contactDueAt');
+    if(due && Date.now()<due)return 'not_due';
+    // Old synced bookings have already discarded their application details.
+    const text=await storage.get('contactReceipt')||'お申込みありがとうございます！\n\n'+STAMP_REQUEST;
     const route=record.route;
     const run=async()=>{
       if(!Object.hasOwn(CONTACT_ROUTES,route)||!/^U[0-9a-f]{32}$/i.test(target))return 'invalid';
@@ -188,7 +220,7 @@ export class ReservationOutbox extends DurableObject {
         try{
           const res=await fetch(api+'message/push',{...opts(),method:'POST',
             headers:{...headers,'Content-Type':'application/json','X-Line-Retry-Key':key},
-            body:JSON.stringify({to:target,messages:[{type:'text',text:CONTACT_TEXT}]})});
+            body:JSON.stringify({to:target,messages:[{type:'text',text}]})});
           await res.body?.cancel();
           if(res.ok||(res.status===409&&res.headers.has('x-line-accepted-request-id')))return 'accepted';
           if(res.status<500)return 'http_'+res.status;
@@ -198,9 +230,13 @@ export class ReservationOutbox extends DurableObject {
     };
     const outcome=await run().catch(()=> 'unavailable');
     const saved=await storage.transaction(async tx=>{
+      await tx.delete('contactDueAt');
+      // Retry only a transient failure at the monitor deadline with the same LINE key.
+      if(early && ['unknown','unavailable','auth_failed','http_429'].includes(outcome))return outcome;
       const result=await tx.get('contactOutcome')||outcome;
       await tx.put('contactOutcome',result);
       await tx.delete('contactTarget');
+      await tx.delete('contactReceipt');
       return result;
     });
     const event={event:'trial_contact',receiptId:record.receiptId,outcome:saved};
@@ -280,6 +316,8 @@ export class ReservationOutbox extends DurableObject {
       const receivedAt = Date.now();
       await txn.put('chatReceivedAt', receivedAt);
       await txn.delete('contactTarget');
+      await txn.delete('contactReceipt');
+      await txn.delete('contactDueAt');
       const due = await txn.get('chatDueAt');
       if (due && receivedAt < due) await txn.delete('chatDueAt');
       if (link?.messageId) {
@@ -309,7 +347,7 @@ export class ReservationOutbox extends DurableObject {
     }
     await this.ctx.storage.transaction(async txn => {
       const due = await txn.get('chatDueAt');
-      if (due) await txn.setAlarm(due > Date.now() ? due : Date.now() + 60000);
+      if (due) await txn.setAlarm(Math.min((await txn.get('contactDueAt'))||Infinity,due>Date.now()?due:Date.now()+60000));
       else if (!await txn.get('chatLink')) await txn.deleteAlarm();
     });
   }
