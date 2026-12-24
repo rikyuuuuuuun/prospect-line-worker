@@ -229,6 +229,10 @@ export default {
         if (typeof body.requestId !== 'string' || !/^[A-Za-z0-9-]{16,80}$/.test(body.requestId)) throw Error('invalid_request_id');
         const identity = await readReservationIdentity_(env, route, body);
         const status = await reservationOutbox_(ctx, route, identity.sub, body.requestId).chatReceiptStatus();
+        // Client observations are diagnostics only. Never treat them as a LINE acknowledgement.
+        if(status.known && !status.received && ['permission','denied','sending','sdk_ok','sdk_error','leaving','response_lost'].includes(body.phase)){
+          console.info(JSON.stringify({event:'trial_receipt_pending',route,receiptId:'FORM-'+body.requestId,phase:body.phase}));
+        }
         return json_({ ok: true, ...status }, 200);
       } catch (error) { return reservationError_(error); }
     }
@@ -1805,12 +1809,12 @@ function buildReservationHtml_(liffId) {
       <button id="submitButton" class="primary" type="submit" disabled>接続を確認しています…</button>
     </form>
     <div id="success" class="success hidden">
-      <h2 id="successTitle">予約を受け付けました</h2><p id="receiptNumber"></p>
+      <h2 id="successTitle" aria-live="polite">LINEの受信確認中です</h2><p id="receiptNumber"></p>
       <p id="chatStatus" role="status" aria-live="polite"></p>
       <button id="retryChatButton" class="primary hidden" type="button">控えを再送する</button>
       <div id="manualReceipt" class="hidden">
-        <p>会場の公式トークに控えが表示されていない場合は、入力済みの控えを送信してください。</p>
-        <p><a id="openReceiptChat">会場の公式LINEで控えを送る</a></p>
+        <p>トークに控えがない場合だけ、下のリンクを開き、入力済みの文をそのまま送信してください。再申込みは不要です。</p>
+        <p><a id="openReceiptChat" style="display:block;padding:14px;background:#087344;color:white;border-radius:10px;text-align:center">会場の公式LINEを開いて控えを送る</a></p>
         <label for="receiptText" id="manualReceiptLabel"></label><textarea id="receiptText" rows="4" readonly></textarea>
         <button id="copyReceipt" class="secondary" type="button">控えをコピー</button>
         <button id="checkReceipt" class="secondary" type="button">受信を再確認する</button>
@@ -1853,6 +1857,16 @@ function buildReservationHtml_(liffId) {
   let availabilityProof=null;let policyExpiresAt=0;let receiptTask=null;let receiptSent=false;
   let receiptConfirmed=false;let receiptCheckTask=null;let receiptCheckTimer=null;let receiptCheckCount=0;
   let receiptRetryTimer=null;
+  let receiptPhase='permission',reportedPhase='',manualShown=false,manualOpened=false;
+  function reportReceiptPhase(phase){
+    if(!completed||receiptConfirmed||!identityProof||reportedPhase===phase)return;
+    reportedPhase=phase;
+    // Best effort even on pagehide. No child details, SDK error text or raw ID token.
+    void fetch('/api/reservations/chat-receipt',{method:'POST',keepalive:true,
+      headers:{'content-type':'application/json'},
+      body:JSON.stringify({route:routeKey,requestId:pendingRequestId,identityProof,phase})
+    }).catch(()=>{});
+  }
   let identityProof=null;let identityExpiresAt=0;let identityTask=null;
   let routeKey='';let idToken='';let lineReady=false;let pendingRequestId='';let pendingPayloadKey='';let pendingChatMessage='';let pendingReceptionType='reservation';let availableDates=[];let currentFixedClass='';
 
@@ -2042,8 +2056,8 @@ function buildReservationHtml_(liffId) {
   function fillClassSelect(items){classSelect.textContent='';const first=option('');first.textContent='選択してください';classSelect.appendChild(first);const fallbackLabels=CONFIG.classLabelsByRoute[routeKey]||{};const source=Array.isArray(items)?items:[];source.forEach(item=>{if(!item||!CONFIG.classes.includes(item.value))return;const status=['open','waitlist','closed'].includes(item.status)?item.status:'closed';const node=option(item.value);node.dataset.status=status;node.dataset.time=item.time||'';node.dataset.label=item.label||fallbackLabels[item.value]||item.value;node.textContent=node.dataset.label+(status==='waitlist'?' ※キャンセル待ち':status==='closed'?' ※受付停止':'');if(status==='closed')node.disabled=true;classSelect.appendChild(node)})}
   function requestId(){if(crypto.randomUUID)return crypto.randomUUID();const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')}
   function fillDateSelect(items){availableDates=Array.isArray(items)?items:[];dateSelect.textContent='';const first=option('');first.textContent=availableDates.length?'体験日を選択してください':'現在、受付可能な体験日はありません';dateSelect.appendChild(first);availableDates.forEach(item=>{const node=option(item.value);node.textContent=item.label;dateSelect.appendChild(node)})}
-  function selectedClassStatus(){const selected=classSelect.selectedOptions[0];return selected&&selected.dataset.status?selected.dataset.status:''}
-  function selectedClassDisplay(){const selected=classSelect.selectedOptions[0];return selected&&selected.dataset.label?selected.dataset.label:(selected?selected.textContent:classSelect.value)}
+  function selectedClassStatus(){const selected=classSelect.options[classSelect.selectedIndex];return selected&&selected.dataset.status?selected.dataset.status:''}
+  function selectedClassDisplay(){const selected=classSelect.options[classSelect.selectedIndex];return selected&&selected.dataset.label?selected.dataset.label:(selected?selected.textContent:classSelect.value)}
   function updateReceptionMode(){const status=selectedClassStatus();classNotice.classList.add('hidden');classNotice.textContent='';if(status==='waitlist'){dateField.classList.add('hidden');dateSelect.required=false;dateSelect.value='';classNotice.textContent='このクラスは現在、キャンセル待ちです。空きが出ましたら、キャンセル待ちの申込順にLINEでご案内します。空きが出るまでは体験には参加できません。お早めにお申し込みください。';classNotice.classList.remove('hidden');submitButton.textContent='キャンセル待ちに申し込む';return}if(status==='open'){dateField.classList.remove('hidden');dateSelect.required=true;submitButton.textContent='この内容で予約する';if(!availableDates.length){classNotice.textContent='現在、受付可能な体験活動日はありません。体験活動日が決まり次第、順次追加されます。';classNotice.classList.remove('hidden')}return}dateField.classList.add('hidden');dateSelect.required=false;dateSelect.value='';submitButton.textContent='この内容で予約する'}
   function wait(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
   function retryableStatus(status){return [0,408,425,429,500,502,503,504].includes(Number(status||0))}
@@ -2105,9 +2119,13 @@ function buildReservationHtml_(liffId) {
     receiptTask=(async()=>{
       const context=liff.getContext();
       if(!liff.isInClient()||!context||context.type!=='utou')throw new Error('OPEN_FROM_OFFICIAL_ACCOUNT_CHAT');
+      receiptPhase='permission';
       const permission=await liff.permission.query('chat_message.write');
       if(!permission||permission.state!=='granted')throw new Error('CHAT_MESSAGE_PERMISSION_REQUIRED');
+      if(receiptConfirmed||manualOpened)return;
+      receiptPhase='sending';
       await liff.sendMessages([{type:'text',text:message}]);
+      receiptPhase='sdk_ok';
       receiptSent=true;markPhase('receipt-sent');
     })().finally(()=>{receiptTask=null});
     return receiptTask;
@@ -2146,6 +2164,10 @@ function buildReservationHtml_(liffId) {
   }
   function showManualReceipt(){
     if(receiptConfirmed)return;
+    manualShown=true;
+    reportReceiptPhase(receiptPhase);
+    successTitle.textContent='LINEの控えを確認してください';
+    chatStatus.textContent='申込みは受付済みです。会場から返信できるよう、公式LINEに控えが届いているかご確認ください。';
     const venue=CONFIG.routes[routeKey];
     const lines=pendingChatMessage.split('\\n');
     const childIndex=lines.indexOf('お子さま：');
@@ -2154,9 +2176,11 @@ function buildReservationHtml_(liffId) {
     document.getElementById('manualReceiptLabel').textContent='予約内容も一緒に送りたい場合は、以下を「'+venue.venue+'」の公式トークにコピーしてください。';
     receiptText.value=pendingChatMessage;
     manualReceipt.classList.remove('hidden');
+    if(manualOpened)retryChatButton.classList.add('hidden');
   }
   function confirmReceipt(){
     receiptConfirmed=true;
+    successTitle.textContent=pendingReceptionType==='waitlist'?'キャンセル待ちを受け付けました':'予約を受け付けました';
     forgetReceipt(pendingRequestId);
     clearTimeout(receiptCheckTimer);
     clearTimeout(receiptRetryTimer);
@@ -2185,7 +2209,7 @@ function buildReservationHtml_(liffId) {
     },delay);
   }
   async function deliverReceipt(retry){
-    if(receiptConfirmed)return;
+    if(receiptConfirmed||manualOpened)return;
     clearTimeout(receiptRetryTimer);
     retryChatButton.disabled=true;retryChatButton.classList.add('hidden');
     chatStatus.textContent='予約は受付済みです。公式LINEに控えが届くまで、この画面を開いたままお待ちください。';
@@ -2193,14 +2217,15 @@ function buildReservationHtml_(liffId) {
     const delayed=setTimeout(showManualReceipt,4000);
     try{
       if(retry && await checkChatReceipt())return;
+      if(manualOpened){showManualReceipt();return}
       await sendReservationToChat(pendingChatMessage);
       if(!receiptConfirmed)scheduleReceiptCheck(0);
     }catch(error){
       if(receiptConfirmed)return;
-      chatStatus.textContent='予約は受付済みです。公式LINEで控えを確認できていません。控えだけを再送できます。';
+      receiptPhase=error?.message==='CHAT_MESSAGE_PERMISSION_REQUIRED'?'denied':'sdk_error';
       retryChatButton.classList.remove('hidden');showManualReceipt();
       if(!retry && !['OPEN_FROM_OFFICIAL_ACCOUNT_CHAT','CHAT_MESSAGE_PERMISSION_REQUIRED'].includes(error?.message)){
-        receiptRetryTimer=setTimeout(()=>{if(!receiptConfirmed&&!receiptTask&&!receiptSent)void deliverReceipt(true)},8000);
+        receiptRetryTimer=setTimeout(()=>{if(!manualOpened&&!receiptConfirmed&&!receiptTask&&!receiptSent)void deliverReceipt(true)},8000);
       }
     }finally{
       clearTimeout(delayed);retryChatButton.disabled=false;
@@ -2213,10 +2238,11 @@ function buildReservationHtml_(liffId) {
     retryLineButton.classList.add('hidden');retryAvailabilityButton.classList.add('hidden');
     statusBox.classList.add('hidden');form.classList.add('hidden');
     document.getElementById('success').classList.remove('hidden');
-    successTitle.textContent=type==='waitlist'?'キャンセル待ちを受け付けました':'予約を受け付けました';
+    successTitle.textContent='まだ閉じないでください。LINEの受信確認中です';
     document.getElementById('receiptNumber').textContent=data.receiptId?'受付番号：'+data.receiptId:'';
     retryChatButton.classList.add('hidden');closeButton.classList.add('hidden');
     markPhase('accepted-visible');
+    document.getElementById('success').scrollIntoView?.({block:'start'});
   }
   function showForm(availability){
     const classes=availability&&Array.isArray(availability.classes)?availability.classes:[];
@@ -2225,7 +2251,7 @@ function buildReservationHtml_(liffId) {
     fillClassSelect(classes);
     currentFixedClass=availability&&CONFIG.classes.includes(availability.fixedClass)?availability.fixedClass:'';
     if(currentFixedClass){
-      classSelect.value=currentFixedClass;const selected=classSelect.selectedOptions[0];
+      classSelect.value=currentFixedClass;const selected=classSelect.options[classSelect.selectedIndex];
       classField.classList.add('hidden');classSelect.required=false;
       fixedClassTime.textContent=selected&&selected.dataset.time?selected.dataset.time:selectedClassDisplay();
       fixedClassField.classList.remove('hidden');
@@ -2261,11 +2287,26 @@ function buildReservationHtml_(liffId) {
       markPhase('submit-start');
       payload.identityProof=await prepareIdentity();
       rememberReceipt(pendingRequestId,receptionType);
-      const data=await postJson('/api/reservations',payload,{attempts:2,timeoutMs:8000,onRetry:()=>{setStatus('通信を確認しています。予約が重複することはありません。','loading')}});
+      let data;
+      try{
+        data=await postJson('/api/reservations',payload,{attempts:2,timeoutMs:8000,onRetry:()=>{setStatus('通信を確認しています。予約が重複することはありません。','loading')}});
+      }catch(failure){
+        if(!retryableStatus(failure.httpStatus)&&failure.message!=='invalid_response')throw failure;
+        // A response can be lost after durable acceptance. Query the same signed owner + request.
+        const state=await readChatReceipt(payload.requestId).catch(()=>null);
+        if(!state?.known)throw failure;
+        data={receiptId:'FORM-'+payload.requestId,recovered:true,received:state.received};
+      }
       completed=true;markPhase('saved');
       showReservationSuccess(data,receptionType);
       pendingChatMessage=receiptMessage;
-      void deliverReceipt();
+      if(data.recovered)reportReceiptPhase('response_lost');
+      // The request ID is generated in this page. A duplicate save may be
+      // the automatic HTTP retry after a lost response, before any chat send.
+      if(data.recovered&&data.received===true)confirmReceipt();
+      else if(data.duplicate){
+        checkChatReceipt().then(ok=>{if(!ok)void deliverReceipt()}).catch(showManualReceipt);
+      }else void deliverReceipt();
     }catch(e){
       console.error('Reservation submission failed',e);
       const code=e&&e.message?String(e.message):'';
@@ -2293,8 +2334,23 @@ function buildReservationHtml_(liffId) {
   retryLineButton.addEventListener('click',()=>connectLine());
   retryAvailabilityButton.addEventListener('click',()=>loadAvailability());
   form.addEventListener('input',()=>{if(lineReady&&!completed&&(!identityProof||Date.now()>=identityExpiresAt-30000))void prepareIdentity().catch(()=>{})});
-  window.addEventListener('pagehide',()=>saveDraft());
+  document.getElementById('openReceiptChat').addEventListener('click',()=>{
+    manualOpened=true;clearTimeout(receiptRetryTimer);retryChatButton.classList.add('hidden');
+  });
+  function resumeReceipt(){
+    if(!completed||receiptConfirmed||!pendingChatMessage)return;
+    receiptCheckCount=0;
+    checkChatReceipt().then(ok=>{
+      if(ok)return;
+      if(manualShown||manualOpened)showManualReceipt();
+      scheduleReceiptCheck(3000);
+    }).catch(()=>{showManualReceipt();scheduleReceiptCheck(3000)});
+  }
+  window.addEventListener('pageshow',resumeReceipt);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resumeReceipt()});
+  window.addEventListener('pagehide',()=>{saveDraft();reportReceiptPhase('leaving')});
   window.addEventListener('online',()=>{
+    if(completed){resumeReceipt();return}
     if(!lineReady&&!retryLineButton.classList.contains('hidden'))connectLine();
     if(!availabilityReady&&!retryAvailabilityButton.classList.contains('hidden'))loadAvailability();
   });
