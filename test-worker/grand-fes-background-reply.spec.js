@@ -6,7 +6,8 @@ import {consumeLineWebhookBatch_} from '../src/index.js';
 import {contracts} from '../fixtures/grand-fes-order-contract.mjs';
 import {draftObject} from '../src/grand-fes-background-reply.js';
 
-const time=Date.parse('2026-12-20T12:01:00+09:00');
+// workerd schedules alarms against wall time even when Date.now is mocked.
+const time=Math.max(Date.parse('2026-12-20T12:01:00+09:00'),Date.now()+86400000);
 const user='U'+'1'.repeat(32),code='b'.repeat(32),route='b/tsuruse',editor='a'.repeat(32);
 const mirrorTasks=[];
 const trigger='グランドフェスに申し込みました',ctx={exports,waitUntil(p){mirrorTasks.push(p);}};
