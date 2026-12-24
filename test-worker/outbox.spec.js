@@ -183,3 +183,49 @@ it('sends no missing receipt email for an on-time chat receipt', async () => {
   expect(network).toHaveBeenCalledTimes(1);
   await runInDurableObject(object, async (_, state) => expect(await state.storage.getAlarm()).toBeNull());
 });
+
+it('an approved missing-chat nudge checks the account and retries with one key, never faking a signed receipt',async()=>{
+  const object=stub(),data=payload();
+  const r=await object.accept('b/tsuruse',data);
+  network.mockResolvedValueOnce(Response.json({ok:true}));
+  await runDurableObjectAlarm(object);
+  await runInDurableObject(object,async(_,state)=>{
+    const record=await state.storage.get('record');
+    await state.storage.put('record',{...record,acceptedAt:Date.now()-360000});
+    await state.storage.put('chatDueAt',Date.now()-100);
+  });
+  const posts=[];
+  network.mockImplementation(async(url,opts)=>{
+    if(String(url).endsWith('/token'))return Response.json({access_token:'fixture'});
+    if(String(url).endsWith('/info'))return Response.json({basicId:'@701ybbjf'});
+    if(String(url).endsWith('/push')){
+      posts.push(opts);
+      if(posts.length===1)throw Error('response lost');
+      return new Response(null,{status:409,headers:{'x-line-accepted-request-id':'fixture'}});
+    }
+    return Response.json({ok:true,receiptAlert:'sent'});
+  });
+  await runDurableObjectAlarm(object);
+  expect(await object.recoverContact('b/tsuruse',data.lineUserId,r.receiptId)).toBe('accepted');
+  expect(posts).toHaveLength(2);
+  expect(posts[0].headers['X-Line-Retry-Key']).toBe(posts[1].headers['X-Line-Retry-Key']);
+  expect(JSON.parse(posts[0].body).to).toBe(data.lineUserId);
+  expect(posts[0].body).not.toContain('synthetic');
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:false});
+  await runInDurableObject(object,async(_,state)=>expect(await state.storage.get('contactTarget')).toBeUndefined());
+});
+
+it('no push for the wrong official account or after a signed receipt',async()=>{
+  for(const received of [false,true]){
+    const object=stub(),data=payload();
+    const r=await object.accept('b/tsuruse',data);
+    if(received)await object.confirmChatReceipt(r.receiptId);
+    network.mockClear();
+    network.mockImplementation(async url=>String(url).endsWith('/token')?
+      Response.json({access_token:'fixture'}):Response.json({basicId:'@wrong'}));
+    await runInDurableObject(object,async(instance,state)=>{
+      expect(await instance.sendContact(await state.storage.get('record'))).toBe(received?'skipped':'venue_mismatch');
+    });
+    expect(network.mock.calls.some(([url])=>String(url).endsWith('/push'))).toBe(false);
+  }
+});
