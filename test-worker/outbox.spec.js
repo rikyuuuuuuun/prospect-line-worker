@@ -255,7 +255,7 @@ it.each([true,false])('chat-first joins a signed receipt and a booking exactly o
     expect(await state.storage.get('chatDueAt')).toBeUndefined();
     expect(await state.storage.getAlarm()).toBeLessThanOrEqual(Date.now()+1100);
   });
-  network.mockResolvedValueOnce(Response.json({ok:true})).mockResolvedValueOnce(Response.json({ok:true,chatReceipts:1}));
+  network.mockImplementationOnce(async()=>Response.json({ok:true})).mockImplementationOnce(async()=>Response.json({ok:true,chatReceipts:1}));
   await runDurableObjectAlarm(object);
   await runDurableObjectAlarm(object);
   const calls=network.mock.calls.map(([,opts])=>JSON.parse(opts.body));
