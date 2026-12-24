@@ -7,7 +7,8 @@ const post=(action,body,bindings=env)=>worker.fetch(new Request('https://fixture
 afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers();});
 it('the HTTP order endpoint acknowledges durable storage, preserves validation errors and exposes owner state',async()=>{
   const real=async(action,body)=>worker.fetch(new Request('https://fixture.invalid/api/grand-fes/'+action,{method:'POST',body:JSON.stringify(body)}),env,{exports});
-  const now=Date.parse('2026-12-20T12:01:00+09:00');
+  // workerd schedules alarms against wall time even when Date.now is mocked.
+  const now=Math.max(Date.parse('2026-12-20T12:01:00+09:00'),Date.now()+86400000);
   vi.spyOn(Date,'now').mockReturnValue(now);
   const fetcher=vi.spyOn(globalThis,'fetch').mockImplementation(async(url,init)=>{
     if(String(url).includes('oauth2')) return Response.json({sub:user,aud:env.LINE_LOGIN_CHANNEL_ID});
