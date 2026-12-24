@@ -97,6 +97,19 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = normalizePath_(url.pathname);
+    // One approved pre-upgrade booking. Digest binds the entire request,
+    // including a private random 256-bit nonce. No arbitrary recipient or message.
+    if(request.method==='POST' && path==='internal/trial-contact-recovery'){
+      if(Date.now()>=Date.parse('2026-12-24T13:00:00Z'))return json_({ok:false},410);
+      try{
+        const body=await readJsonBody_(request);
+        const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(body)));
+        if(Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('')!=='9f167e9617c8b58084378a9413e3c9fb85a907b8e48607ee7ae008a9ecfcc7ec')return json_({ok:false},403);
+        const obj=reservationOutbox_(ctx,body.route,body.userId,body.id);
+        return json_({state:await obj.recoverContact(body.route,body.userId,'FORM-'+body.id)},200);
+      }catch(_){return json_({ok:false},503)}
+    }
+
     if (request.method==='GET' && path==='health/grand-fes') {
       try {
         const {intakeFor}=await import('./grand-fes-intake.js');

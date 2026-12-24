@@ -6,6 +6,45 @@ const DELIVERY_INCIDENT_WINDOW_MS = 2 * 60 * 60 * 1000;
 const CHAT_RECEIPT_GRACE_MS = 5 * 60 * 1000;
 const CHAT_INCIDENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
+
+// Public channel IDs from the venue registry. Credentials stay in Worker secrets.
+const CONTACT_ROUTES = {
+  "a/saitama-shibakawa": ["1656472703","@562piovu","LINE_SECRET_A_SAITAMA_SHIBAKAWA"],
+  "a/sugishita": ["2011029322","@200enije","LINE_SECRET_A_SUGISHITA"],
+  "a/mizuhodai": ["2011029530","@643dirsg","LINE_SECRET_A_MIZUHODAI"],
+  "a/kamekubo": ["2011029563","@555byzyl","LINE_SECRET_A_KAMEKUBO"],
+  "a/ageo-fujimi": ["2011029580","@618njbiv","LINE_SECRET_A_AGEO_FUJIMI"],
+  "a/ageo-shibakawa": ["2011029598","@031psush","LINE_SECRET_A_AGEO_SHIBAKAWA"],
+  "a/kasumigaseki-nishi": ["2011029617","@658bckfq","LINE_SECRET_A_KASUMIGASEKI_NISHI"],
+  "b/tsuruse": ["2011408359","@701ybbjf","LINE_SECRET_B_TSURUSE"],
+  "b/meiho": ["2011408572","@854rjhva","LINE_SECRET_B_MEIHO"],
+  "b/omiya-higashi": ["2011408599","@153tbebb","LINE_SECRET_B_OMIYA_HIGASHI"],
+  "b/tsurugashima-daiichi": ["2011408614","@844cbhoq","LINE_SECRET_B_TSURUGASHIMA_DAIICHI"],
+  "b/okegawa-nishi": ["2011408593","@586ywolp","LINE_SECRET_B_OKEGAWA_NISHI"],
+  "b/kitamoto-higashi": ["2011408610","@035qecth","LINE_SECRET_B_KITAMOTO_HIGASHI"],
+  "b/kamihira-kita": ["2011408607","@315fqpri","LINE_SECRET_B_KAMIHIRA_KITA"],
+  "c/katayanagi": ["2011409926","@121ubobv","LINE_SECRET_C_KATAYANAGI"],
+  "c/muneoka-daini": ["2011409945","@052vkmbc","LINE_SECRET_C_MUNEOKA_DAINI"],
+  "c/kamine": ["2011409951","@404uygmb","LINE_SECRET_C_KAMINE"],
+  "c/kumagaya-nishi": ["2011409929","@682kagnw","LINE_SECRET_C_KUMAGAYA_NISHI"],
+  "c/gyoda-nishi": ["2011409943","@560qelug","LINE_SECRET_C_GYODA_NISHI"],
+  "c/asaka-dai10": ["2011409934","@464jkqfz","LINE_SECRET_C_ASAKA_DAI10"],
+  "c/tokorozawa-minami": ["2011409939","@797qzyrp","LINE_SECRET_C_TOKOROZAWA_MINAMI"],
+  "c/kurohama-minami": ["2011409949","@933svovx","LINE_SECRET_C_KUROHAMA_MINAMI"],
+  "d/obukuro-higashi": ["2011097141","@726gczku","LINE_SECRET_D_OBUKURO_HIGASHI"],
+  "d/shimooshi": ["2011097155","@247preab","LINE_SECRET_D_SHIMOOSHI"],
+  "d/izumi": ["2011097160","@282brihg","LINE_SECRET_D_IZUMI"],
+  "d/yagisaki": ["2011097169","@661mxgjz","LINE_SECRET_D_YAGISAKI"],
+  "d/nakano": ["2011097172","@291iuvnc","LINE_SECRET_D_NAKANO"],
+  "d/ebinuma": ["2011097173","@686xzxiw","LINE_SECRET_D_EBINUMA"],
+  "d/komatsu": ["2011097179","@007fezwt","LINE_SECRET_D_KOMATSU"],
+  "d/shima": ["2011097185","@001ismpb","LINE_SECRET_D_SHIMA"],
+  "e/tsurugashima-fuji": ["2012230791","@565heezj","LINE_SECRET_E_TSURUGASHIMA_FUJI"],
+  "e/tsurugashima-minami": ["2012899713","@732hgauo","LINE_SECRET_E_TSURUGASHIMA_MINAMI"],
+  "e/asaka-dai9": ["2012899714","@246cblhf","LINE_SECRET_E_ASAKA_DAI9"]
+};
+const CONTACT_TEXT='お申込みは受付済みです。こちらのトークに「確認」と一言ご返信ください。再申込みは不要です。';
+
 // One object per reservation. Never persist LINE ID tokens or forwarding secrets.
 export class ReservationOutbox extends DurableObject {
   async accept(route, payload) {
@@ -26,6 +65,8 @@ export class ReservationOutbox extends DurableObject {
       // Storage transaction includes the alarm. A response never acknowledges a
       // booking whose durable retry schedule failed to commit.
       await txn.put('record', record);
+      // Retain only the recipient until the signed receipt or the five-minute check.
+      await txn.put('contactTarget',payload.lineUserId);
       await txn.put('chatDueAt', record.acceptedAt + CHAT_RECEIPT_GRACE_MS);
       await txn.setAlarm(Date.now() + 1000);
       return { ok: true, receiptId: record.receiptId, duplicate: false, acceptedAt: record.acceptedAt };
@@ -37,6 +78,7 @@ export class ReservationOutbox extends DurableObject {
     const chatDueAt = await this.ctx.storage.get('chatDueAt');
     if (record?.kind === 'booking' && chatDueAt && Date.now() >= chatDueAt) {
       await this.ctx.storage.setAlarm(Date.now() + 60000);
+      const contactTask=this.sendContact(record).catch(()=> 'storage_error');
       try {
         const diagnostic = this.ctx.exports.ReservationOutbox.getByName('diagnostic-v1', { locationHint: 'apac' });
         const [, mail] = await Promise.all([
@@ -45,10 +87,13 @@ export class ReservationOutbox extends DurableObject {
             receiptId: record.receiptId, acceptedAt: record.acceptedAt, bookingRoute: record.route || '' }),
         ]);
         if (mail?.ok !== true || mail.receiptAlert !== 'sent') throw Error('mail_not_acknowledged');
+        if(await contactTask==='storage_error')throw Error('contact_storage');
         await this.ctx.storage.delete('chatDueAt');
       } catch (_) {
         console.error(JSON.stringify({ event: 'reservation_chat_monitor_retry', receiptId: record.receiptId }));
       }
+      const outcome=await contactTask;
+      if(outcome==='storage_error')console.error(JSON.stringify({event:'trial_contact_storage_error',receiptId:record.receiptId}));
     }
     if (!record || record.state === 'synced') {
       if (record) await this.finishChatDelivery(record);
@@ -97,6 +142,67 @@ export class ReservationOutbox extends DurableObject {
       }
       // The already-committed next alarm survives even if this handler terminates.
     }
+  }
+
+  async recoverContact(route,userId,receiptId) {
+    const record=await this.ctx.storage.get('record');
+    if(record?.kind!=='booking'||record.state!=='synced'||record.route!==route||
+       record.receiptId!==receiptId||Date.now()-record.acceptedAt<CHAT_RECEIPT_GRACE_MS||
+       Date.now()-record.acceptedAt>CHAT_INCIDENT_WINDOW_MS)return 'ineligible';
+    return this.sendContact(record,userId);
+  }
+
+  async sendContact(record,legacyTarget) {
+    const storage=this.ctx.storage;
+    const previous=await storage.get('contactOutcome');
+    if(previous)return previous;
+    const target=legacyTarget||await storage.get('contactTarget');
+    if(!target||await storage.get('chatReceivedAt'))return 'skipped';
+    const route=record.route;
+    const run=async()=>{
+      if(!Object.hasOwn(CONTACT_ROUTES,route)||!/^U[0-9a-f]{32}$/i.test(target))return 'invalid';
+      if(Date.now()-record.acceptedAt>CHAT_INCIDENT_WINDOW_MS)return 'expired';
+      const [channelId,basicId,secretBinding]=CONTACT_ROUTES[route];
+      if(!this.env[secretBinding]&&!(route==='a/saitama-shibakawa'&&this.env.LINE_CHANNEL_SECRET))return 'no_credentials';
+      const {credentials}=await import('./grand-fes-line.js');
+      const token=await credentials({route,channelId},this.env,{[route]:{secretBinding}});
+      if(!token)return 'auth_failed';
+      const headers={Authorization:'Bearer '+token};
+      const api='https://api.line.me/v2/bot/';
+      const opts=()=>({redirect:'manual',signal:AbortSignal.timeout(8000)});
+      const info=await fetch(api+'info',{...opts(),headers});
+      if(!info.ok||(await info.json()).basicId!==basicId)return 'venue_mismatch';
+      const key=await storage.transaction(async tx=>{
+        if(await tx.get('chatReceivedAt')||await tx.get('contactOutcome'))return null;
+        const id=await tx.get('contactKey')||crypto.randomUUID();
+        await tx.put('contactKey',id);
+        return id;
+      });
+      if(!key)return 'skipped';
+      for(let i=0;i<2;i++){
+        if(await storage.get('chatReceivedAt'))return 'skipped';
+        try{
+          const res=await fetch(api+'message/push',{...opts(),method:'POST',
+            headers:{...headers,'Content-Type':'application/json','X-Line-Retry-Key':key},
+            body:JSON.stringify({to:target,messages:[{type:'text',text:CONTACT_TEXT}]})});
+          await res.body?.cancel();
+          if(res.ok||(res.status===409&&res.headers.has('x-line-accepted-request-id')))return 'accepted';
+          if(res.status<500)return 'http_'+res.status;
+        }catch(_){/* Ambiguous transport result: reuse the same LINE retry key. */}
+      }
+      return 'unknown';
+    };
+    const outcome=await run().catch(()=> 'unavailable');
+    const saved=await storage.transaction(async tx=>{
+      const result=await tx.get('contactOutcome')||outcome;
+      await tx.put('contactOutcome',result);
+      await tx.delete('contactTarget');
+      return result;
+    });
+    const event={event:'trial_contact',receiptId:record.receiptId,outcome:saved};
+    if(saved==='accepted'||saved==='skipped')console.log(JSON.stringify(event));
+    else console.error(JSON.stringify(event));
+    return saved;
   }
 
   async forwardToGas(route, payload) {
@@ -159,6 +265,7 @@ export class ReservationOutbox extends DurableObject {
       if (await txn.get('chatReceivedAt')) return true;
       const receivedAt = Date.now();
       await txn.put('chatReceivedAt', receivedAt);
+      await txn.delete('contactTarget');
       const due = await txn.get('chatDueAt');
       if (due && receivedAt < due) await txn.delete('chatDueAt');
       if (link?.messageId) {
