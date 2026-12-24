@@ -206,7 +206,9 @@ it('an approved missing-chat nudge checks the account and retries with one key, 
     return Response.json({ok:true,receiptAlert:'sent'});
   });
   await runDurableObjectAlarm(object);
-  expect(await object.recoverContact('b/tsuruse',data.lineUserId,r.receiptId)).toBe('accepted');
+  await runInDurableObject(object,async(instance,state)=>{
+    expect(await instance.sendContact(await state.storage.get('record'))).toBe('accepted');
+  });
   expect(posts).toHaveLength(2);
   expect(posts[0].headers['X-Line-Retry-Key']).toBe(posts[1].headers['X-Line-Retry-Key']);
   expect(JSON.parse(posts[0].body).to).toBe(data.lineUserId);

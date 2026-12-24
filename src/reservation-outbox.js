@@ -144,19 +144,11 @@ export class ReservationOutbox extends DurableObject {
     }
   }
 
-  async recoverContact(route,userId,receiptId) {
-    const record=await this.ctx.storage.get('record');
-    if(record?.kind!=='booking'||record.state!=='synced'||record.route!==route||
-       record.receiptId!==receiptId||Date.now()-record.acceptedAt<CHAT_RECEIPT_GRACE_MS||
-       Date.now()-record.acceptedAt>CHAT_INCIDENT_WINDOW_MS)return 'ineligible';
-    return this.sendContact(record,userId);
-  }
-
-  async sendContact(record,legacyTarget) {
+  async sendContact(record) {
     const storage=this.ctx.storage;
     const previous=await storage.get('contactOutcome');
     if(previous)return previous;
-    const target=legacyTarget||await storage.get('contactTarget');
+    const target=await storage.get('contactTarget');
     if(!target||await storage.get('chatReceivedAt'))return 'skipped';
     const route=record.route;
     const run=async()=>{
