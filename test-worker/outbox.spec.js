@@ -231,3 +231,46 @@ it('no push for the wrong official account or after a signed receipt',async()=>{
     expect(network.mock.calls.some(([url])=>String(url).endsWith('/push'))).toBe(false);
   }
 });
+
+it.each([true,false])('chat-first joins a signed receipt and a booking exactly once, webhook first %s',async first=>{
+  const data={...payload(),requestId:'CF-'+crypto.randomUUID()},object=stub(),route='b/tsuruse';
+  const id='FORM-'+data.requestId;
+  const link={route,userId:data.lineUserId,messageId:'12345',timestamp:Date.now(),title:'【体験予約を送信しました】'};
+  if(first){
+    expect(await object.confirmChatReceipt(id,link)).toBe(true);
+    expect(await object.chatReceiptStatus()).toEqual({known:false,received:true});
+    await evictDurableObject(object);
+  }
+  const booking=await object.accept(route,data);
+  expect(booking.receiptId).toBe(id);
+  if(!first)await runInDurableObject(object,async(_,state)=>{
+    expect(await state.storage.getAlarm()).toBeGreaterThan(booking.acceptedAt+20000);
+  });
+  expect(await object.confirmChatReceipt(id,link)).toBe(true);
+  expect((await object.accept(route,data)).duplicate).toBe(true);
+  expect(await object.chatReceiptStatus()).toEqual({known:true,received:true});
+  expect(network).not.toHaveBeenCalled();
+  await runInDurableObject(object,async(_,state)=>{
+    expect(await state.storage.get('contactTarget')).toBeUndefined();
+    expect(await state.storage.get('chatDueAt')).toBeUndefined();
+    expect(await state.storage.getAlarm()).toBeLessThanOrEqual(Date.now()+1100);
+  });
+  network.mockImplementationOnce(async()=>Response.json({ok:true})).mockImplementationOnce(async()=>Response.json({ok:true,chatReceipts:1}));
+  await runDurableObjectAlarm(object);
+  await runDurableObjectAlarm(object);
+  const calls=network.mock.calls.map(([,opts])=>JSON.parse(opts.body));
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toEqual(data);
+  expect(calls[1].events[0].message.id).toBe(link.messageId);
+  expect((await object.status()).state).toBe('synced');
+});
+
+it('an orphan chat link expires without creating a booking or sending a push',async()=>{
+  const object=stub(),data=payload();
+  const link={route:'b/tsuruse',userId:data.lineUserId,messageId:'123',timestamp:Date.now(),title:'【体験予約を送信しました】'};
+  expect(await object.confirmChatReceipt('FORM-'+data.requestId,link)).toBe(false);
+  expect(await object.confirmChatReceipt('FORM-CF-'+data.requestId,link)).toBe(true);
+  await runDurableObjectAlarm(object);
+  expect(await object.chatReceiptStatus()).toEqual({known:false,received:false});
+  expect(network).not.toHaveBeenCalled();
+});

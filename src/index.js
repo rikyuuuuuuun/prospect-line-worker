@@ -469,6 +469,8 @@ async function isAcceptedReservationReceipt_(ctx, routeKey, event) {
   // A forwarded link can open in another conversation. Its legacy GAS linker
   // matches on user and number alone, so do not let it acknowledge this venue.
   if (recipient && recipient[1] !== ROUTES[routeKey].basicId) return true;
+  // A new chat-first message may reach LINE before the authenticated form POST.
+  if(match[1].startsWith('CF-') && (!recipient || !event.message.id))return false;
   const receiptId = 'FORM-' + match[1];
   const link = { route: routeKey, userId: event.source.userId, messageId: event.message.id,
     timestamp: event.timestamp, title: text.slice(0, text.indexOf('\n')) };
@@ -1806,10 +1808,12 @@ function buildReservationHtml_(liffId) {
       <div class="field"><label for="discoverySource">クラブを知ったきっかけ<span class="required">必須</span></label><select id="discoverySource" name="discoverySource" required><option value="">選択してください</option><option value="チラシ">チラシ</option><option value="紹介">紹介</option><option value="その他">その他</option></select></div>
       <div id="referrerField" class="field hidden"><label for="referrer">紹介してくれた方のお名前（任意）</label><input id="referrer" name="referrer" maxlength="80" placeholder="お名前が分かればご入力ください" disabled><div class="hint">空欄でもお申し込みいただけます。</div></div>
       <div class="field"><label for="notes">相談・連絡事項</label><textarea id="notes" name="notes" maxlength="300" placeholder="体操経験や心配なことなど（任意）"></textarea></div>
+      <p class="hint">送信すると、この申込内容が今開いているLINEトークに届きます。会場の公式トークから開いていることをご確認ください。</p>
       <button id="submitButton" class="primary" type="submit" disabled>接続を確認しています…</button>
     </form>
     <div id="success" class="success hidden">
       <h2 id="successTitle" aria-live="polite">LINEの受信確認中です</h2><p id="receiptNumber"></p>
+      <p class="hidden" id="ledgerNotice" role="status"></p>
       <p id="chatStatus" role="status" aria-live="polite"></p>
       <button id="retryChatButton" class="primary hidden" type="button">控えを再送する</button>
       <div id="manualReceipt" class="hidden">
@@ -1856,7 +1860,7 @@ function buildReservationHtml_(liffId) {
   let availabilityReady=false;let submitting=false;let completed=false;let preparedRoute='';
   let availabilityProof=null;let policyExpiresAt=0;let receiptTask=null;let receiptSent=false;
   let receiptConfirmed=false;let receiptCheckTask=null;let receiptCheckTimer=null;let receiptCheckCount=0;
-  let receiptRetryTimer=null;
+  let receiptRetryTimer=null;let chatPermission='unknown';
   let receiptPhase='permission',reportedPhase='',manualShown=false,manualOpened=false;
   function reportReceiptPhase(phase){
     if(!completed||receiptConfirmed||!identityProof||reportedPhase===phase)return;
@@ -1954,6 +1958,9 @@ function buildReservationHtml_(liffId) {
         if(!idToken)throw new Error('MISSING_ID_TOKEN');
         // Receipt delivery is independent of durable reservation acceptance.
         lineReady=true;lineStatus.classList.add('hidden');markPhase('line-ready');measurePhase('navigation-to-line-ready',0,'line-ready');
+        // Warm the permission check without putting it on the submit path.
+        Promise.resolve().then(()=>liff.permission.query('chat_message.write'))
+          .then(p=>{chatPermission=p?.state||'unknown'}).catch(()=>{});
         void prepareIdentity().catch(()=>{});
         void restorePendingReceipts();
       }catch(error){
@@ -2069,7 +2076,7 @@ function buildReservationHtml_(liffId) {
       let status=0,cache=null,serverTiming=null;
       markPhase(span+'-start');
       try{
-        const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});
+        const response=await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload),keepalive:settings.keepalive===true,signal:controller.signal});
         status=response.status;cache=response.headers.get('x-prospect-cache');serverTiming=response.headers.get('server-timing');
         const data=await response.json().catch(()=>({ok:false,message:'invalid_response'}));
         if(response.ok&&data.ok)return data;
@@ -2120,8 +2127,7 @@ function buildReservationHtml_(liffId) {
       const context=liff.getContext();
       if(!liff.isInClient()||!context||context.type!=='utou')throw new Error('OPEN_FROM_OFFICIAL_ACCOUNT_CHAT');
       receiptPhase='permission';
-      const permission=await liff.permission.query('chat_message.write');
-      if(!permission||permission.state!=='granted')throw new Error('CHAT_MESSAGE_PERMISSION_REQUIRED');
+      if(chatPermission==='denied')throw new Error('CHAT_MESSAGE_PERMISSION_REQUIRED');
       if(receiptConfirmed||manualOpened)return;
       receiptPhase='sending';
       await liff.sendMessages([{type:'text',text:message}]);
@@ -2157,7 +2163,7 @@ function buildReservationHtml_(liffId) {
         const title=ref.type==='waitlist'?'【体験キャンセル待ちを申し込みました】':'【体験予約を送信しました】';
         link.href=officialChatLink(title+'\\n受付先：'+CONFIG.routes[routeKey].basicId+'\\n受付番号：FORM-'+id);
         link.textContent='前回の控えを会場の公式LINEで送る';
-        p.textContent='前回の申込みは受付済みです。控えの受信を確認できていません。';
+        p.textContent='前回の申込みが公式LINEに届いたか確認できていません。';
         p.appendChild(link);box.appendChild(p);
       }
     }catch(_){/* Receipt recovery is optional when browser storage or the network is unavailable. */}
@@ -2167,7 +2173,7 @@ function buildReservationHtml_(liffId) {
     manualShown=true;
     reportReceiptPhase(receiptPhase);
     successTitle.textContent='LINEの控えを確認してください';
-    chatStatus.textContent='申込みは受付済みです。会場から返信できるよう、公式LINEに控えが届いているかご確認ください。';
+    chatStatus.textContent='会場から返信できるよう、公式LINEのトークに申込内容が届いているかご確認ください。';
     const venue=CONFIG.routes[routeKey];
     const lines=pendingChatMessage.split('\\n');
     const childIndex=lines.indexOf('お子さま：');
@@ -2180,7 +2186,7 @@ function buildReservationHtml_(liffId) {
   }
   function confirmReceipt(){
     receiptConfirmed=true;
-    successTitle.textContent=pendingReceptionType==='waitlist'?'キャンセル待ちを受け付けました':'予約を受け付けました';
+    successTitle.textContent=pendingReceptionType==='waitlist'?'キャンセル待ちの申込みが会場に届きました':'体験のお申込みが会場に届きました';
     forgetReceipt(pendingRequestId);
     clearTimeout(receiptCheckTimer);
     clearTimeout(receiptRetryTimer);
@@ -2204,7 +2210,7 @@ function buildReservationHtml_(liffId) {
     if(receiptConfirmed)return;
     receiptCheckTimer=setTimeout(async()=>{
       try{if(await checkChatReceipt())return}catch(_){}
-      if(++receiptCheckCount<10)scheduleReceiptCheck(3000);
+      if(++receiptCheckCount<14)scheduleReceiptCheck(receiptCheckCount<5?500:3000);
       else showManualReceipt();
     },delay);
   }
@@ -2212,9 +2218,9 @@ function buildReservationHtml_(liffId) {
     if(receiptConfirmed||manualOpened)return;
     clearTimeout(receiptRetryTimer);
     retryChatButton.disabled=true;retryChatButton.classList.add('hidden');
-    chatStatus.textContent='予約は受付済みです。公式LINEに控えが届くまで、この画面を開いたままお待ちください。';
-    receiptCheckCount=0;scheduleReceiptCheck(1500);
-    const delayed=setTimeout(showManualReceipt,4000);
+    chatStatus.textContent='公式LINEに申込内容を送っています。この画面を開いたままお待ちください。';
+    receiptCheckCount=0;scheduleReceiptCheck(500);
+    const delayed=setTimeout(showManualReceipt,2500);
     try{
       if(retry && await checkChatReceipt())return;
       if(manualOpened){showManualReceipt();return}
@@ -2225,11 +2231,11 @@ function buildReservationHtml_(liffId) {
       receiptPhase=error?.message==='CHAT_MESSAGE_PERMISSION_REQUIRED'?'denied':'sdk_error';
       retryChatButton.classList.remove('hidden');showManualReceipt();
       if(!retry && !['OPEN_FROM_OFFICIAL_ACCOUNT_CHAT','CHAT_MESSAGE_PERMISSION_REQUIRED'].includes(error?.message)){
-        receiptRetryTimer=setTimeout(()=>{if(!manualOpened&&!receiptConfirmed&&!receiptTask&&!receiptSent)void deliverReceipt(true)},8000);
+        receiptRetryTimer=setTimeout(()=>{if(!manualOpened&&!receiptConfirmed&&!receiptTask&&!receiptSent)void deliverReceipt(true)},1500);
       }
     }finally{
       clearTimeout(delayed);retryChatButton.disabled=false;
-      if(receiptSent && !receiptConfirmed)setTimeout(showManualReceipt,4000);
+      if(receiptSent && !receiptConfirmed)setTimeout(showManualReceipt,2500);
     }
   }
   function successMessage(type){return type==='waitlist'?'空きが出ましたら、キャンセル待ちの申込順にLINEでご案内します。空きが出るまでは体験には参加できません。':'担当スタッフが内容を確認後、こちらからLINEいたしますので、しばらくお待ちください。'}
@@ -2278,49 +2284,36 @@ function buildReservationHtml_(liffId) {
     const receptionType=selectedClassStatus()==='waitlist'?'waitlist':'reservation';
     const reservationData={route:routeKey,receptionType:receptionType,experienceDate:receptionType==='waitlist'?'':dateSelect.value,className:classSelect.value,children:collectChildren(),discoverySource:discoverySourceSelect.value,referrer:discoverySourceSelect.value==='紹介'?referrerInput.value:'',notes:document.getElementById('notes').value};
     const payloadKey=JSON.stringify(reservationData);
-    if(!pendingRequestId||pendingPayloadKey!==payloadKey){pendingRequestId=requestId();pendingPayloadKey=payloadKey}
+    if(!pendingRequestId||pendingPayloadKey!==payloadKey){pendingRequestId='CF-'+requestId();pendingPayloadKey=payloadKey}
     clearDraft();
     const payload=Object.assign({requestId:pendingRequestId,availabilityProof:availabilityProof},reservationData);
     pendingReceptionType=receptionType;submitting=true;submitButton.disabled=true;submitButton.textContent=receptionType==='waitlist'?'申し込んでいます…':'予約しています…';statusBox.classList.add('hidden');
-    try{
-      const receiptMessage=buildReservationChatMessage(payload);
-      markPhase('submit-start');
-      payload.identityProof=await prepareIdentity();
-      rememberReceipt(pendingRequestId,receptionType);
-      let data;
-      try{
-        data=await postJson('/api/reservations',payload,{attempts:2,timeoutMs:8000,onRetry:()=>{setStatus('通信を確認しています。予約が重複することはありません。','loading')}});
-      }catch(failure){
-        if(!retryableStatus(failure.httpStatus)&&failure.message!=='invalid_response')throw failure;
-        // A response can be lost after durable acceptance. Query the same signed owner + request.
-        const state=await readChatReceipt(payload.requestId).catch(()=>null);
-        if(!state?.known)throw failure;
-        data={receiptId:'FORM-'+payload.requestId,recovered:true,received:state.received};
-      }
-      completed=true;markPhase('saved');
-      showReservationSuccess(data,receptionType);
-      pendingChatMessage=receiptMessage;
-      if(data.recovered)reportReceiptPhase('response_lost');
-      // The request ID is generated in this page. A duplicate save may be
-      // the automatic HTTP retry after a lost response, before any chat send.
-      if(data.recovered&&data.received===true)confirmReceipt();
-      else if(data.duplicate){
-        checkChatReceipt().then(ok=>{if(!ok)void deliverReceipt()}).catch(showManualReceipt);
-      }else void deliverReceipt();
-    }catch(e){
-      console.error('Reservation submission failed',e);
-      const code=e&&e.message?String(e.message):'';
-      submitting=false;
-      if(['reservation_session_expired','invalid_line_identity'].includes(code)){
-        identityProof=null;identityExpiresAt=0;void prepareIdentity().catch(()=>{});
-      }
-      if(['availability_policy_expired','invalid_availability_policy','invalid_experience_date','selected_date_unavailable','class_status_changed','class_closed'].includes(code)){
-        setStatus('日程・受付状況を更新します。内容を確認して、もう一度送信してください。','loading');loadAvailability();return;
-      }
-      setStatus('通信が安定せず、受付完了を確認できませんでした。入力内容は残っていますので、下のボタンをもう一度押してください。\\n確認用番号：FORM-'+pendingRequestId,'error');
-      submitButton.disabled=false;submitButton.textContent=receptionType==='waitlist'?'同じ内容でもう一度確認する':'同じ内容でもう一度確認する';
-    }
+    pendingChatMessage=buildReservationChatMessage(payload);
+    markPhase('submit-start');
+    completed=true;
+    // Start the user's actual LINE message on the submit gesture. No fetch,
+    // permission round trip, layout work or ledger write can hold it up.
+    void deliverReceipt();
+    rememberReceipt(pendingRequestId,receptionType);
+    void syncChatBooking(payload);
+    showReservationSuccess({receiptId:'FORM-'+pendingRequestId},receptionType);
   });
+  async function syncChatBooking(payload){
+    try{
+      payload.identityProof=await prepareIdentity();
+      await postJson('/api/reservations',payload,{attempts:2,timeoutMs:8000,keepalive:true});
+      markPhase('saved');
+    }catch(error){
+      // A chat already sent must never be repeated because the ledger failed.
+      markPhase('ledger-unconfirmed');
+      if(['availability_policy_expired','invalid_availability_policy','invalid_experience_date','selected_date_unavailable','class_status_changed','class_closed'].includes(error?.message)){
+        const notice=document.getElementById('ledgerNotice');
+        notice.textContent='日程や空き状況が変わった可能性があります。再申込みはせず、トークで担当者の返信をお待ちください。';
+        notice.classList.remove('hidden');
+      }
+    }
+  }
+
   retryChatButton.addEventListener('click',()=>{if(!retryChatButton.disabled&&pendingChatMessage&&!receiptTask&&!receiptSent)void deliverReceipt(true)});
   document.getElementById('copyReceipt').addEventListener('click',async()=>{
     try{await navigator.clipboard.writeText(receiptText.value);if(!receiptConfirmed)chatStatus.textContent='控えをコピーしました。会場の公式LINEトークに貼り付けて送信してください。'}
@@ -2328,7 +2321,7 @@ function buildReservationHtml_(liffId) {
   });
   document.getElementById('checkReceipt').addEventListener('click',async()=>{
     try{if(await checkChatReceipt())return}catch(_){}
-    if(!receiptConfirmed){chatStatus.textContent='まだ受信を確認できていません。予約は受付済みです。';receiptCheckCount=0;scheduleReceiptCheck(3000)}
+    if(!receiptConfirmed){chatStatus.textContent='公式LINEのトークに申込内容があるかご確認ください。';receiptCheckCount=0;scheduleReceiptCheck(3000)}
   });
   closeButton.addEventListener('click',()=>{if(receiptConfirmed){if(window.liff&&liff.isInClient())liff.closeWindow();else location.href='about:blank'}});
   retryLineButton.addEventListener('click',()=>connectLine());
